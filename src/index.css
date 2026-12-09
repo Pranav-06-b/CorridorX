@@ -1,0 +1,118 @@
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: Arial, sans-serif;
+  background-color: #f5f6f8;
+  color: #1f2937;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.app {
+  min-height: 100vh;
+}
+
+.header {
+  height: 70px;
+  background-color: #ffffff;
+  border-bottom: 1px solid #e5e7eb;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 40px;
+}
+
+.header h2 {
+  font-size: 22px;
+  color: #172b4d;
+}
+
+.header span {
+  font-size: 14px;
+  color: #6b7280;
+}
+
+.welcome {
+  max-width: 650px;
+  margin: 90px auto;
+  padding: 20px;
+}
+
+.welcome h1 {
+  font-size: 30px;
+  margin-bottom: 12px;
+}
+
+.welcome > p {
+  color: #6b7280;
+  margin-bottom: 30px;
+  line-height: 1.6;
+}
+
+.role-list {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.role-button {
+  width: 100%;
+  text-align: left;
+  background: #ffffff;
+  border: 1px solid #dfe3e8;
+  border-radius: 8px;
+  padding: 22px;
+  color: #1f2937;
+  transition: border-color 0.2s;
+}
+
+.role-button:hover {
+  border-color: #2563eb;
+}
+
+.role-button h3 {
+  font-size: 17px;
+  margin-bottom: 8px;
+}
+
+.role-button p {
+  font-size: 14px;
+  color: #6b7280;
+  line-height: 1.5;
+}
+
+.back-button {
+  background: #172b4d;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  padding: 12px 18px;
+  margin-top: 15px;
+}
+
+@media (max-width: 600px) {
+  .header {
+    padding: 0 18px;
+  }
+
+  .header span {
+    font-size: 11px;
+  }
+
+  .welcome {
+    margin: 45px auto;
+    padding: 18px;
+  }
+
+  .welcome h1 {
+    font-size: 25px;
+  }
+}
