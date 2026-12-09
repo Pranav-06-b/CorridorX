@@ -1,9 +1,30 @@
 
+import { supabase } from './supabaseClient'
 import { useState } from 'react'
 import './App.css'
 
 function App() {
   const [selectedRole, setSelectedRole] = useState(null)
+  const [intersections, setIntersections] = useState([])
+  const [loading, setLoading] = useState(false)
+
+  const fetchIntersections = async () => {
+    setLoading(true)
+
+    const { data, error } = await supabase
+      .from('intersections')
+      .select('id, name, device_code, latitude, longitude')
+
+    if (error) {
+      console.log('Database error:', error)
+      alert('Could not fetch intersections.')
+    } else {
+      console.log('Intersections:', data)
+      setIntersections(data)
+    }
+
+    setLoading(false)
+  }
 
   const roles = [
     {
@@ -35,6 +56,16 @@ function App() {
           <>
             <h1>Welcome to CorridorX</h1>
             <p>Choose an interface to continue.</p>
+
+            <button onClick={fetchIntersections} disabled={loading}>
+              {loading ? 'Loading...' : 'Load Intersections'}
+            </button>
+
+            {intersections.map((intersection) => (
+              <p key={intersection.id}>
+                {intersection.name} ({intersection.device_code})
+              </p>
+            ))}
 
             <div className="role-list">
               {roles.map((role) => (
