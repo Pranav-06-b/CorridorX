@@ -1,46 +1,57 @@
-
-import { supabase } from './supabaseClient'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
+import RequesterView from './pages/RequesterView'
+import DriverView from './pages/DriverView'
+import IntersectionView from './pages/IntersectionView'
+
+function parseRoute(pathname) {
+  const clean = pathname.replace(/\/+$/, '') || '/'
+  if (clean === '/requester') return { role: 'requester', deviceCode: null }
+  if (clean === '/driver') return { role: 'driver', deviceCode: null }
+  if (clean === '/intersection') return { role: 'intersection', deviceCode: null }
+  if (clean.startsWith('/intersection/')) {
+    const code = decodeURIComponent(clean.slice('/intersection/'.length))
+    return { role: 'intersection', deviceCode: code || null }
+  }
+  return { role: null, deviceCode: null }
+}
 
 function App() {
-  const [selectedRole, setSelectedRole] = useState(null)
-  const [intersections, setIntersections] = useState([])
-  const [loading, setLoading] = useState(false)
+  const [route, setRoute] = useState(() => parseRoute(window.location.pathname))
 
-  const fetchIntersections = async () => {
-    setLoading(true)
-
-    const { data, error } = await supabase
-      .from('intersections')
-      .select('id, name, device_code, latitude, longitude')
-
-    if (error) {
-      console.log('Database error:', error)
-      alert('Could not fetch intersections.')
-    } else {
-      console.log('Intersections:', data)
-      setIntersections(data)
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoute(parseRoute(window.location.pathname))
     }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
 
-    setLoading(false)
+  const navigate = (path) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path)
+    }
+    setRoute(parseRoute(path))
   }
 
   const roles = [
     {
-      id: 'victim',
+      id: 'requester',
+      path: '/requester',
       title: 'Victim / Requester',
-      description: 'Request an ambulance and track its journey.'
+      description: 'Request an ambulance using GPS and track its journey.'
     },
     {
       id: 'driver',
+      path: '/driver',
       title: 'Ambulance Driver',
-      description: 'Manage availability and respond to emergency requests.'
+      description: 'Go online, accept requests, navigate, and complete trips.'
     },
     {
       id: 'intersection',
+      path: '/intersection',
       title: 'Intersection Device',
-      description: 'Display automatic alerts for approaching ambulances.'
+      description: 'Dedicated screen for automatic approaching-ambulance alerts.'
     }
   ]
 
@@ -52,27 +63,17 @@ function App() {
       </header>
 
       <main className="welcome">
-        {!selectedRole ? (
+        {!route.role && (
           <>
             <h1>Welcome to CorridorX</h1>
             <p>Choose an interface to continue.</p>
-
-            <button onClick={fetchIntersections} disabled={loading}>
-              {loading ? 'Loading...' : 'Load Intersections'}
-            </button>
-
-            {intersections.map((intersection) => (
-              <p key={intersection.id}>
-                {intersection.name} ({intersection.device_code})
-              </p>
-            ))}
 
             <div className="role-list">
               {roles.map((role) => (
                 <button
                   key={role.id}
                   className="role-button"
-                  onClick={() => setSelectedRole(role)}
+                  onClick={() => navigate(role.path)}
                 >
                   <h3>{role.title}</h3>
                   <p>{role.description}</p>
@@ -80,19 +81,24 @@ function App() {
               ))}
             </div>
           </>
-        ) : (
-          <>
-            <h1>{selectedRole.title}</h1>
-            <p>{selectedRole.description}</p>
-            <p>This interface will be developed in the next stages.</p>
+        )}
 
-            <button
-              className="back-button"
-              onClick={() => setSelectedRole(null)}
-            >
-              Back to role selection
-            </button>
-          </>
+        {route.role === 'requester' && (
+          <RequesterView onBack={() => navigate('/')} />
+        )}
+
+        {route.role === 'driver' && (
+          <DriverView onBack={() => navigate('/')} />
+        )}
+
+        {route.role === 'intersection' && (
+          <IntersectionView
+            deviceCode={route.deviceCode}
+            onSelectDevice={(code) =>
+              navigate(code ? `/intersection/${encodeURIComponent(code)}` : '/intersection')
+            }
+            onBack={() => navigate('/')}
+          />
         )}
       </main>
     </div>
