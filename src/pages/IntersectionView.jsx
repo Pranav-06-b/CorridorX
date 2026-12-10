@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
 
-const DEMO_DEVICES = [
-  { code: 'CX-PUNE-001', label: 'Warje Bridge Junction' },
-  { code: 'CX-PUNE-002', label: 'MMCOE Karvenagar Junction' }
+const FALLBACK_DEVICES = [
+  { device_code: 'CX-PUNE-001', name: 'Warje Bridge Junction' },
+  { device_code: 'CX-PUNE-002', name: 'MMCOE Karvenagar Junction' }
 ]
 
 export default function IntersectionView({ deviceCode, onSelectDevice, onBack }) {
@@ -12,10 +12,29 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
   const [password, setPassword] = useState('')
   const [authError, setAuthError] = useState('')
 
+  const [devices, setDevices] = useState(FALLBACK_DEVICES)
   const [intersection, setIntersection] = useState(null)
   const [alerts, setAlerts] = useState([])
   const [connStatus, setConnStatus] = useState('connecting')
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true)
+    const onOffline = () => setIsOnline(false)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 2000)
+    return () => clearInterval(t)
+  }, [])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
@@ -23,6 +42,15 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
       setUser(session?.user ?? null)
     })
     return () => sub.subscription.unsubscribe()
+  }, [])
+
+  // REQ-15 / REQ-20: Dynamically discover mapped intersection devices from backend
+  useEffect(() => {
+    supabase.rpc('list_intersection_devices').then(({ data, error: rpcErr }) => {
+      if (!rpcErr && Array.isArray(data) && data.length > 0) {
+        setDevices(data)
+      }
+    })
   }, [])
 
   const loadIntersection = useCallback(async () => {
@@ -36,6 +64,14 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
       setError(dbErr.message)
       return
     }
+    if (!data) {
+      setError(
+        `This signed-in account is not assigned to device ${deviceCode}. Sign in with the assigned intersection device account.`
+      )
+      setIntersection(null)
+      return
+    }
+    setError('')
     setIntersection(data)
   }, [user, deviceCode])
 
@@ -49,13 +85,26 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
   const intersectionId = intersection?.id
 
   const fetchActiveAlerts = useCallback(async () => {
-    if (!user || !intersectionId) return
+    if (!user || !intersectionId || !navigator.onLine) return
+
+    // Prefer Stage 3 RPC (auto-expires stale alerts + returns vehicle_number without patient data)
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('get_intersection_active_alerts', {
+      p_intersection_id: intersectionId
+    })
+
+    if (!rpcErr && Array.isArray(rpcData)) {
+      setError('')
+      setAlerts(rpcData)
+      return
+    }
+
+    // Fallback to direct RLS-scoped SELECT if Stage 3 migration hasn't been applied
     const { data, error: dbErr } = await supabase
       .from('intersection_alerts')
       .select('id, approach_direction, status, triggered_at, ambulance_id')
       .eq('intersection_id', intersectionId)
       .eq('status', 'active')
-      .order('triggered_at', { ascending: false })
+      .order('triggered_at', { ascending: true })
 
     if (dbErr) {
       setError(`Alert sync error: ${dbErr.message}`)
@@ -106,6 +155,16 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
     if (signErr) setAuthError(signErr.message)
   }
 
+  // Filter out expired alerts immediately in UI as well as backend
+  const visibleAlerts = useMemo(
+    () =>
+      alerts.filter((a) => {
+        if (!a.expires_at) return true
+        return new Date(a.expires_at).getTime() > nowMs
+      }),
+    [alerts, nowMs]
+  )
+
   if (!deviceCode) {
     return (
       <section className="role-view">
@@ -121,18 +180,18 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
 
         <p className="subtitle">
           Open each intersection on its own dedicated device or browser tab for independent
-          automatic alerts.
+          automatic alerts. No manual trigger is present on intersection displays.
         </p>
 
         <div className="role-list">
-          {DEMO_DEVICES.map((device) => (
+          {devices.map((device) => (
             <button
-              key={device.code}
+              key={device.device_code}
               className="role-button"
-              onClick={() => onSelectDevice(device.code)}
+              onClick={() => onSelectDevice(device.device_code)}
             >
-              <h3>{device.label}</h3>
-              <p>Device ID: {device.code}</p>
+              <h3>{device.name}</h3>
+              <p>Device ID: {device.device_code}</p>
             </button>
           ))}
         </div>
@@ -141,7 +200,7 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
   }
 
   const junctionName =
-    intersection?.name || DEMO_DEVICES.find((d) => d.code === deviceCode)?.label || deviceCode
+    intersection?.name || devices.find((d) => d.device_code === deviceCode)?.name || deviceCode
 
   if (!user) {
     return (
@@ -187,7 +246,8 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
     )
   }
 
-  const isEmergency = alerts.length > 0
+  const isEmergency = visibleAlerts.length > 0
+  const effectiveConnStatus = !isOnline ? 'error' : connStatus
 
   return (
     <section className={`roadside-screen ${isEmergency ? 'roadside-emergency' : 'roadside-normal'}`}>
@@ -197,14 +257,16 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
           <strong>{junctionName}</strong>
         </div>
         <div className="header-actions">
-          <span className={`conn-pill conn-${connStatus}`}>
-            {connStatus === 'realtime'
-              ? 'LIVE REALTIME'
-              : connStatus === 'polling'
-                ? 'POLLING FALLBACK'
-                : connStatus === 'error'
-                  ? 'SYNC ERROR'
-                  : 'CONNECTING'}
+          <span className={`conn-pill conn-${effectiveConnStatus}`}>
+            {!isOnline
+              ? 'OFFLINE / RECONNECTING'
+              : effectiveConnStatus === 'realtime'
+                ? 'LIVE REALTIME'
+                : effectiveConnStatus === 'polling'
+                  ? 'POLLING FALLBACK'
+                  : effectiveConnStatus === 'error'
+                    ? 'SYNC ERROR'
+                    : 'CONNECTING'}
           </span>
           <button className="back-button" onClick={() => supabase.auth.signOut()}>
             Sign Out
@@ -215,7 +277,17 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
         </div>
       </div>
 
-      {error && <div className="alert-banner alert-error">{error}</div>}
+      {!isOnline && (
+        <div className="alert-banner alert-error" style={{ marginTop: '0.75rem' }}>
+          Internet connection lost. Waiting to reconnect to CorridorX alert service...
+        </div>
+      )}
+
+      {error && (
+        <div className="alert-banner alert-error" style={{ marginTop: '0.75rem' }}>
+          {error}
+        </div>
+      )}
 
       {isEmergency ? (
         <div className="roadside-body">
@@ -223,19 +295,31 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
             <p className="emergency-kicker">CORRIDORX ADVANCE WARNING</p>
             <h1 className="emergency-title">AMBULANCE APPROACHING</h1>
             <p className="emergency-junction">{junctionName}</p>
-            {alerts.map((a) => (
-              <div key={a.id} className="emergency-details">
-                <p>
-                  <strong>Direction:</strong> {a.approach_direction || 'Approaching'}
-                </p>
-                <p>
-                  <strong>Activated:</strong>{' '}
-                  {a.triggered_at ? new Date(a.triggered_at).toLocaleTimeString() : '—'}
-                </p>
-              </div>
-            ))}
+
+            {/* REQ-16: Isolate each ambulance's alert card so multiple ambulances never mix */}
+            <div className="multi-alert-stack">
+              {visibleAlerts.map((a, idx) => (
+                <div key={a.id} className="emergency-details">
+                  <p>
+                    <strong>
+                      Ambulance {visibleAlerts.length > 1 ? `#${idx + 1}: ` : ''}
+                      {a.vehicle_number || `Unit ${String(a.ambulance_id).slice(0, 6)}`}
+                    </strong>
+                    {a.ambulance_category ? ` (${a.ambulance_category})` : ''}
+                  </p>
+                  <p>
+                    <strong>Approach Direction:</strong> {a.approach_direction || 'Approaching'}
+                  </p>
+                  <p>
+                    <strong>Alert Triggered:</strong>{' '}
+                    {a.triggered_at ? new Date(a.triggered_at).toLocaleTimeString() : '—'}
+                  </p>
+                </div>
+              ))}
+            </div>
+
             <p className="emergency-advisory">
-              Prepare to give way. Follow all traffic rules and signals.
+              Prepare to give way safely. Follow all traffic signals and road rules.
             </p>
           </div>
         </div>

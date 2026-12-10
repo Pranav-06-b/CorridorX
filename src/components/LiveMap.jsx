@@ -7,6 +7,8 @@ export default function LiveMap({
   ambulance,
   hospital,
   intersections = [],
+  highlightedIntersectionIds = [],
+  activeAlertIntersectionIds = [],
   routeGeoJson = null,
   height = '320px'
 }) {
@@ -37,6 +39,38 @@ export default function LiveMap({
 
     group.clearLayers()
     const bounds = []
+    const highlightedSet = new Set(highlightedIntersectionIds)
+    const activeAlertSet = new Set(activeAlertIntersectionIds)
+
+    if (routeGeoJson?.type === 'LineString' && Array.isArray(routeGeoJson.coordinates)) {
+      const latLngs = routeGeoJson.coordinates.map(([lng, lat]) => [lat, lng])
+      if (latLngs.length >= 2) {
+        L.polyline(latLngs, { color: '#2563eb', weight: 4, opacity: 0.8 }).addTo(group)
+        latLngs.forEach((pt) => bounds.push(pt))
+      }
+    }
+
+    intersections.forEach((intItem) => {
+      if (intItem.latitude != null && intItem.longitude != null) {
+        const isAlertActive = activeAlertSet.has(intItem.id)
+        const isOnRoute = highlightedSet.has(intItem.id)
+        const style = isAlertActive
+          ? { radius: 9, color: '#991b1b', fillColor: '#ef4444', fillOpacity: 0.95, weight: 3 }
+          : isOnRoute
+            ? { radius: 8, color: '#0f766e', fillColor: '#14b8a6', fillOpacity: 0.9, weight: 2 }
+            : { radius: 5, color: '#b45309', fillColor: '#f59e0b', fillOpacity: 0.8 }
+
+        const tag = isAlertActive
+          ? ' — ALERT ACTIVE (<=200m)'
+          : isOnRoute
+            ? ' — Upcoming on Route'
+            : ''
+
+        L.circleMarker([intItem.latitude, intItem.longitude], style)
+          .bindPopup(`${intItem.name} (${intItem.device_code})${tag}`)
+          .addTo(group)
+      }
+    })
 
     if (pickup?.lat != null && pickup?.lng != null) {
       L.circleMarker([pickup.lat, pickup.lng], {
@@ -74,31 +108,23 @@ export default function LiveMap({
       bounds.push([hospital.lat, hospital.lng])
     }
 
-    intersections.forEach((intItem) => {
-      if (intItem.latitude != null && intItem.longitude != null) {
-        L.circleMarker([intItem.latitude, intItem.longitude], {
-          radius: 6,
-          color: '#b45309',
-          fillColor: '#f59e0b',
-          fillOpacity: 0.85
-        })
-          .bindPopup(`${intItem.name} (${intItem.device_code})`)
-          .addTo(group)
-      }
-    })
-
-    if (routeGeoJson?.type === 'LineString' && Array.isArray(routeGeoJson.coordinates)) {
-      const latLngs = routeGeoJson.coordinates.map(([lng, lat]) => [lat, lng])
-      if (latLngs.length >= 2) {
-        L.polyline(latLngs, { color: '#2563eb', weight: 4, opacity: 0.8 }).addTo(group)
-        latLngs.forEach((pt) => bounds.push(pt))
-      }
-    }
-
     if (bounds.length > 0) {
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 })
     }
-  }, [pickup, ambulance, hospital, intersections, routeGeoJson])
+  }, [
+    pickup,
+    ambulance,
+    hospital,
+    intersections,
+    highlightedIntersectionIds,
+    activeAlertIntersectionIds,
+    routeGeoJson
+  ])
 
-  return <div ref={containerRef} style={{ width: '100%', height, borderRadius: '8px', border: '1px solid #d1d5db' }} />
+  return (
+    <div
+      ref={containerRef}
+      style={{ width: '100%', height, borderRadius: '8px', border: '1px solid #d1d5db' }}
+    />
+  )
 }

@@ -3,11 +3,13 @@ import './App.css'
 import RequesterView from './pages/RequesterView'
 import DriverView from './pages/DriverView'
 import IntersectionView from './pages/IntersectionView'
+import RegisterView from './pages/RegisterView'
 
 function parseRoute(pathname) {
   const clean = pathname.replace(/\/+$/, '') || '/'
   if (clean === '/requester') return { role: 'requester', deviceCode: null }
   if (clean === '/driver') return { role: 'driver', deviceCode: null }
+  if (clean === '/register') return { role: 'register', deviceCode: null }
   if (clean === '/intersection') return { role: 'intersection', deviceCode: null }
   if (clean.startsWith('/intersection/')) {
     const code = decodeURIComponent(clean.slice('/intersection/'.length))
@@ -58,29 +60,61 @@ function App() {
   return (
     <div className="app">
       <header className="header">
-        <h2>CorridorX</h2>
-        <span>Emergency Mobility Network</span>
+        <div className="header-brand" onClick={() => navigate('/')}>
+          <img src="/corridorx-logo.png" alt="CorridorX Logo" className="header-logo" />
+          <div>
+            <h2>CorridorX</h2>
+            <span>Emergency Mobility Network</span>
+          </div>
+        </div>
       </header>
 
       <main className="welcome">
         {!route.role && (
-          <>
+          <div className="home-hero">
+            <img
+              src="/corridorx-logo.png"
+              alt="CorridorX — Dynamic Emergency Green Corridor Network"
+              className="home-logo"
+            />
             <h1>Welcome to CorridorX</h1>
-            <p>Choose an interface to continue.</p>
+            <p className="home-subtitle">
+              Connecting patients, ambulance drivers, and roadside intersections so help arrives
+              faster and safer. Choose your role below to begin.
+            </p>
 
             <div className="role-list">
               {roles.map((role) => (
                 <button
                   key={role.id}
-                  className="role-button"
+                  className={`role-button role-card-${role.id}`}
                   onClick={() => navigate(role.path)}
                 >
+                  <div className="role-card-top">
+                    <span className={`badge badge-${role.id}`}>
+                      {role.id === 'requester'
+                        ? 'Emergency Help'
+                        : role.id === 'driver'
+                          ? 'Ambulance Unit'
+                          : 'Roadside Screen'}
+                    </span>
+                  </div>
                   <h3>{role.title}</h3>
                   <p>{role.description}</p>
                 </button>
               ))}
             </div>
-          </>
+
+            <div style={{ marginTop: '1.25rem' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => navigate('/register')}
+              >
+                New User? Create Account
+              </button>
+            </div>
+          </div>
         )}
 
         {route.role === 'requester' && (
@@ -99,6 +133,9 @@ function App() {
             }
             onBack={() => navigate('/')}
           />
+        )}
+        {route.role === 'register' && (
+          <RegisterView onBack={() => navigate('/')} onNavigate={navigate} />
         )}
       </main>
     </div>
