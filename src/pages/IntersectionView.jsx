@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
+import { playAlertBeep, unlockAlertAudio } from '../utils/alertSound'
 
 const FALLBACK_DEVICES = [
   { device_code: 'CX-MUM-001', name: 'IIT Bombay Main Gate Junction (Powai)' },
@@ -19,6 +20,7 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
   const [connStatus, setConnStatus] = useState('connecting')
   const [isOnline, setIsOnline] = useState(() => navigator.onLine)
   const [manualDemoAlert, setManualDemoAlert] = useState(false)
+  const [soundEnabled, setSoundEnabled] = useState(true)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [error, setError] = useState('')
 
@@ -167,6 +169,17 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
     [alerts, nowMs]
   )
 
+  const isEmergency = manualDemoAlert || visibleAlerts.length > 0
+
+  useEffect(() => {
+    if (!soundEnabled || !isEmergency) return
+    playAlertBeep()
+    const timer = setInterval(() => {
+      playAlertBeep()
+    }, 1800)
+    return () => clearInterval(timer)
+  }, [soundEnabled, isEmergency])
+
   if (!deviceCode) {
     return (
       <section className="role-view">
@@ -255,7 +268,6 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
     )
   }
 
-  const isEmergency = manualDemoAlert || visibleAlerts.length > 0
   const effectiveConnStatus = !isOnline ? 'error' : connStatus
 
   return (
@@ -268,8 +280,21 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
         <div className="header-actions">
           <button
             type="button"
+            className={soundEnabled ? 'btn-secondary' : 'btn-danger'}
+            onClick={() => {
+              unlockAlertAudio()
+              setSoundEnabled((s) => !s)
+            }}
+          >
+            {soundEnabled ? '🔊 Sound: ON' : '🔇 Sound: OFF'}
+          </button>
+          <button
+            type="button"
             className={manualDemoAlert ? 'btn-danger' : 'btn-secondary'}
-            onClick={() => setManualDemoAlert((v) => !v)}
+            onClick={() => {
+              unlockAlertAudio()
+              setManualDemoAlert((v) => !v)
+            }}
           >
             {manualDemoAlert ? 'Demo Mode: ON (Alert Active)' : 'Demo Mode: OFF'}
           </button>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import LiveMap from '../components/LiveMap'
 import TripLifecycleBar from '../components/TripLifecycleBar'
+import { playAlertBeep, unlockAlertAudio } from '../utils/alertSound'
 
 const DEMO_INTERSECTIONS = [
   {
@@ -212,6 +213,7 @@ const TICKS_PER_STEP = 10
 export default function AutoDemoView({ onBack }) {
   const [simState, setSimState] = useState({ stepIdx: 0, tick: 0 })
   const [playing, setPlaying] = useState(true)
+  const [soundEnabled, setSoundEnabled] = useState(true)
 
   const current = DEMO_STEPS[simState.stepIdx]
   const tickIntervalMs = current.durationMs / TICKS_PER_STEP
@@ -251,6 +253,15 @@ export default function AutoDemoView({ onBack }) {
   const isRedAlertScreen = Boolean(alertingIntersection)
   const isFinished = simState.stepIdx >= DEMO_STEPS.length - 1 && simState.tick >= TICKS_PER_STEP - 1
 
+  useEffect(() => {
+    if (!soundEnabled || !isRedAlertScreen) return
+    playAlertBeep()
+    const beepTimer = setInterval(() => {
+      playAlertBeep()
+    }, 1800)
+    return () => clearInterval(beepTimer)
+  }, [soundEnabled, isRedAlertScreen, current.activeIntersectionId])
+
   return (
     <section className={`auto-demo-view ${isRedAlertScreen ? 'auto-demo-screen-red' : ''}`}>
       <div className="role-view-header">
@@ -261,13 +272,31 @@ export default function AutoDemoView({ onBack }) {
           <h1>CorridorX Connected Demonstration</h1>
         </div>
         <div className="header-actions">
-          <button type="button" className="btn-primary" onClick={() => setPlaying((p) => !p)}>
+          <button
+            type="button"
+            className={soundEnabled ? 'btn-secondary' : 'btn-danger'}
+            onClick={() => {
+              unlockAlertAudio()
+              setSoundEnabled((s) => !s)
+            }}
+          >
+            {soundEnabled ? '🔊 Sound: ON' : '🔇 Sound: OFF'}
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => {
+              unlockAlertAudio()
+              setPlaying((p) => !p)
+            }}
+          >
             {playing && !isFinished ? 'Pause' : 'Play'}
           </button>
           <button
             type="button"
             className="btn-secondary"
             onClick={() => {
+              unlockAlertAudio()
               setSimState({ stepIdx: 0, tick: 0 })
               setPlaying(true)
             }}

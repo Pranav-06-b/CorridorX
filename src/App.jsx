@@ -5,6 +5,7 @@ import DriverView from './pages/DriverView'
 import IntersectionView from './pages/IntersectionView'
 import RegisterView from './pages/RegisterView'
 import AutoDemoView from './pages/AutoDemoView'
+import { unlockAlertAudio } from './utils/alertSound'
 
 function parseRoute(pathname) {
   const clean = pathname.replace(/\/+$/, '') || '/'
@@ -111,7 +112,10 @@ function App() {
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => navigate('/auto-demo')}
+                onClick={() => {
+                  unlockAlertAudio()
+                  navigate('/auto-demo')
+                }}
               >
                 ▶ Run End-to-End Auto Demo
               </button>
