@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import LiveMap from '../components/LiveMap'
 import TripLifecycleBar from '../components/TripLifecycleBar'
+import { formatDistance, formatDuration } from '../utils/corridor'
 import { playAlertBeep, unlockAlertAudio } from '../utils/alertSound'
 
 const DEMO_INTERSECTIONS = [
@@ -15,15 +16,15 @@ const DEMO_INTERSECTIONS = [
     id: 'cx-mum-002',
     name: 'Powai Lake / Hiranandani Link Junction',
     device_code: 'CX-MUM-002',
-    latitude: 19.1285,
-    longitude: 72.9145
+    latitude: 19.1292,
+    longitude: 72.9142
   },
   {
     id: 'cx-mum-003',
     name: 'Hiranandani Gardens / Hospital Approach',
     device_code: 'CX-MUM-003',
-    latitude: 19.1235,
-    longitude: 72.9156
+    latitude: 19.1215,
+    longitude: 72.9162
   }
 ]
 
@@ -41,20 +42,20 @@ const HOSPITAL_ROUTE = {
   type: 'LineString',
   coordinates: [
     [72.9133, 19.1334],
-    [72.914, 19.1308],
-    [72.9145, 19.1285],
-    [72.9151, 19.126],
-    [72.9156, 19.1235],
-    [72.9163, 19.1205]
+    [72.9138, 19.1312],
+    [72.9142, 19.1292],
+    [72.9152, 19.1255],
+    [72.9162, 19.1215],
+    [72.917, 19.1175]
   ]
 }
 
 const DEMO_STEPS = [
   {
     step: 1,
-    durationMs: 5000,
+    durationMs: 6000,
     status: 'request_created',
-    title: '1. Trauma Emergency Request Submitted',
+    title: '1. Customer Submits Emergency Request',
     activeIntersectionId: null,
     intersectionDistStartM: 640,
     intersectionDistEndM: 640,
@@ -66,7 +67,7 @@ const DEMO_STEPS = [
   },
   {
     step: 2,
-    durationMs: 5000,
+    durationMs: 6000,
     status: 'searching',
     title: '2. Backend Matches Nearest Suitable ALS Ambulance',
     activeIntersectionId: null,
@@ -80,7 +81,7 @@ const DEMO_STEPS = [
   },
   {
     step: 3,
-    durationMs: 5000,
+    durationMs: 6000,
     status: 'request_sent',
     title: '3. Dispatch Offer Sent to Driver',
     activeIntersectionId: null,
@@ -94,7 +95,7 @@ const DEMO_STEPS = [
   },
   {
     step: 4,
-    durationMs: 5000,
+    durationMs: 6000,
     status: 'accepted',
     title: '4. Driver Accepts & Begins Moving to Pickup',
     activeIntersectionId: null,
@@ -108,9 +109,9 @@ const DEMO_STEPS = [
   },
   {
     step: 5,
-    durationMs: 7000,
+    durationMs: 8000,
     status: 'en_route_to_pickup',
-    title: '5. PICKUP ALERT (7s) — Intersection #1 (CX-MUM-001) Within 200m!',
+    title: '5. PICKUP ALERT (8s) — Intersection #1 (CX-MUM-001) Within 200m!',
     activeIntersectionId: 'cx-mum-001',
     intersectionDistStartM: 195,
     intersectionDistEndM: 45,
@@ -122,7 +123,7 @@ const DEMO_STEPS = [
   },
   {
     step: 6,
-    durationMs: 5000,
+    durationMs: 6000,
     status: 'pickup_confirmed',
     title: '6. Pickup Confirmed — Intersection #1 Auto-Cleared',
     activeIntersectionId: null,
@@ -136,7 +137,7 @@ const DEMO_STEPS = [
   },
   {
     step: 7,
-    durationMs: 5000,
+    durationMs: 6000,
     status: 'hospital_selection',
     title: '7. Hospital Selected & Heading Toward Powai Link',
     activeIntersectionId: null,
@@ -144,65 +145,83 @@ const DEMO_STEPS = [
     intersectionDistEndM: 240,
     approachDir: 'Southbound',
     ambStart: [19.1334, 72.9133],
-    ambEnd: [19.1306, 72.9141],
+    ambEnd: [19.1312, 72.9138],
     hospital: {
       name: 'Dr. L H Hiranandani Hospital, Powai',
-      lat: 19.1205,
-      lng: 72.9163
+      lat: 19.1175,
+      lng: 72.917
     },
     routeGeoJson: HOSPITAL_ROUTE
   },
   {
     step: 8,
-    durationMs: 7000,
+    durationMs: 8000,
     status: 'en_route_to_hospital',
-    title: '8. EN ROUTE TO HOSPITAL ALERT #1 (7s) — CX-MUM-002 Within 200m!',
+    title: '8. EN ROUTE TO HOSPITAL ALERT #1 (8s) — CX-MUM-002 Within 200m!',
     activeIntersectionId: 'cx-mum-002',
     intersectionDistStartM: 190,
-    intersectionDistEndM: 35,
+    intersectionDistEndM: 40,
     approachDir: 'Southbound',
-    ambStart: [19.1306, 72.9141],
-    ambEnd: [19.1274, 72.9148],
+    ambStart: [19.1308, 72.9139],
+    ambEnd: [19.1288, 72.9143],
     hospital: {
       name: 'Dr. L H Hiranandani Hospital, Powai',
-      lat: 19.1205,
-      lng: 72.9163
+      lat: 19.1175,
+      lng: 72.917
     },
     routeGeoJson: HOSPITAL_ROUTE
   },
   {
     step: 9,
-    durationMs: 7000,
+    durationMs: 6000,
     status: 'en_route_to_hospital',
-    title: '9. EN ROUTE TO HOSPITAL ALERT #2 (7s) — CX-MUM-003 Within 200m!',
-    activeIntersectionId: 'cx-mum-003',
-    intersectionDistStartM: 185,
-    intersectionDistEndM: 35,
+    title: '9. Cleared CX-MUM-002 — Continuing Toward Hiranandani Gardens',
+    activeIntersectionId: null,
+    intersectionDistStartM: 480,
+    intersectionDistEndM: 250,
     approachDir: 'Southbound',
-    ambStart: [19.1255, 72.9152],
-    ambEnd: [19.1225, 72.9158],
+    ambStart: [19.1282, 72.9145],
+    ambEnd: [19.1238, 72.9156],
     hospital: {
       name: 'Dr. L H Hiranandani Hospital, Powai',
-      lat: 19.1205,
-      lng: 72.9163
+      lat: 19.1175,
+      lng: 72.917
     },
     routeGeoJson: HOSPITAL_ROUTE
   },
   {
     step: 10,
-    durationMs: 5000,
+    durationMs: 8000,
+    status: 'en_route_to_hospital',
+    title: '10. EN ROUTE TO HOSPITAL ALERT #2 (8s) — CX-MUM-003 Within 200m!',
+    activeIntersectionId: 'cx-mum-003',
+    intersectionDistStartM: 185,
+    intersectionDistEndM: 35,
+    approachDir: 'Southbound',
+    ambStart: [19.1231, 72.9158],
+    ambEnd: [19.1211, 72.9163],
+    hospital: {
+      name: 'Dr. L H Hiranandani Hospital, Powai',
+      lat: 19.1175,
+      lng: 72.917
+    },
+    routeGeoJson: HOSPITAL_ROUTE
+  },
+  {
+    step: 11,
+    durationMs: 6000,
     status: 'completed',
-    title: '10. Hospital Reached — All Alerts Cleared & Trip Completed',
+    title: '11. Hospital Reached — Customer Trip Summary Generated',
     activeIntersectionId: null,
     intersectionDistStartM: 0,
     intersectionDistEndM: 0,
     approachDir: null,
-    ambStart: [19.1225, 72.9158],
-    ambEnd: [19.1205, 72.9163],
+    ambStart: [19.1205, 72.9164],
+    ambEnd: [19.1175, 72.917],
     hospital: {
       name: 'Dr. L H Hiranandani Hospital, Powai',
-      lat: 19.1205,
-      lng: 72.9163
+      lat: 19.1175,
+      lng: 72.917
     },
     routeGeoJson: HOSPITAL_ROUTE
   }
@@ -339,7 +358,86 @@ export default function AutoDemoView({ onBack }) {
 
       <TripLifecycleBar status={current.status} hasTripSummary={isCompleted} />
 
-      {/* Digital Intersection Displays Panel (1 on Pickup + 2 En Route to Hospital) */}
+      {/* Customer Trip Summary at Step 11 */}
+      {isCompleted && (
+        <div className="status-card summary-card" style={{ marginTop: '1rem' }}>
+          <h3>Customer Trip Summary</h3>
+          <p className="hint-text" style={{ marginTop: '0.25rem' }}>
+            Summary for Customer / Requester (Emergency ID: CX-DEMO-2026) — Cardiac Arrest (1
+            Victim)
+          </p>
+          <div className="summary-grid">
+            <div>
+              <span className="summary-label">Hospital Reached</span>
+              <strong>Dr. L H Hiranandani Hospital, Powai</strong>
+            </div>
+            <div>
+              <span className="summary-label">Time Taken to Travel</span>
+              <strong>{formatDuration(475)}</strong>
+            </div>
+            <div>
+              <span className="summary-label">Pickup / Hospital Split</span>
+              <strong>
+                {formatDuration(165)} / {formatDuration(310)}
+              </strong>
+            </div>
+            <div>
+              <span className="summary-label">Total Distance</span>
+              <strong>{formatDistance(2980)}</strong>
+            </div>
+            <div>
+              <span className="summary-label">Total Signals Neutralised</span>
+              <strong>3 Junctions Crossed</strong>
+            </div>
+            <div>
+              <span className="summary-label">Approx CorridorX Usage Cost</span>
+              <strong>₹240 (₹180 base + 3 × ₹20)</strong>
+            </div>
+          </div>
+
+          <div className="alert-banner alert-warning" style={{ marginTop: '0.85rem', marginBottom: 0 }}>
+            <strong>Billing Note:</strong> ₹240 is the approximate cost for CorridorX network usage
+            only (base ₹180 + ₹20 per junction crossed). Additional ambulance service charges apply
+            separately.
+          </div>
+
+          <div style={{ marginTop: '0.85rem' }}>
+            <strong>Intersection Activity Log:</strong>
+            <ul className="route-int-list" style={{ marginTop: '0.35rem' }}>
+              <li className="route-int-item">
+                <div>
+                  <strong>IIT Bombay Main Gate Junction (CX-MUM-001)</strong> • Eastbound
+                </div>
+                <div>
+                  <span className="status-pill">DELIVERED &amp; CLEARED</span> (Pickup Phase)
+                </div>
+              </li>
+              <li className="route-int-item">
+                <div>
+                  <strong>Powai Lake / Hiranandani Link Junction (CX-MUM-002)</strong> • Southbound
+                </div>
+                <div>
+                  <span className="status-pill">DELIVERED &amp; CLEARED</span> (Hospital Phase #1)
+                </div>
+              </li>
+              <li className="route-int-item">
+                <div>
+                  <strong>Hiranandani Gardens / Hospital Approach (CX-MUM-003)</strong> • Southbound
+                </div>
+                <div>
+                  <span className="status-pill">DELIVERED &amp; CLEARED</span> (Hospital Phase #2)
+                </div>
+              </li>
+            </ul>
+          </div>
+          <p className="hint-text" style={{ marginTop: '0.6rem' }}>
+            CorridorX provided advance intersection notifications only; traffic signals remained
+            under standard control.
+          </p>
+        </div>
+      )}
+
+      {/* Digital Intersection Displays Panel */}
       <div style={{ marginTop: '1rem' }}>
         <div
           className={`status-card demo-role-card ${
@@ -380,7 +478,9 @@ export default function AutoDemoView({ onBack }) {
           hospital={current.hospital}
           intersections={DEMO_INTERSECTIONS}
           highlightedIntersectionIds={DEMO_INTERSECTIONS.map((i) => i.id)}
-          activeAlertIntersectionIds={current.activeIntersectionId ? [current.activeIntersectionId] : []}
+          activeAlertIntersectionIds={
+            current.activeIntersectionId ? [current.activeIntersectionId] : []
+          }
           routeGeoJson={current.routeGeoJson}
           height="330px"
         />
