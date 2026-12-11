@@ -610,6 +610,9 @@
   height: 40px;
   width: auto;
   object-fit: contain;
+  background: #ffffff;
+  padding: 4px 6px;
+  border-radius: 8px;
 }
 
 .home-hero {
@@ -627,6 +630,9 @@
   height: auto;
   margin: 0 auto 1rem;
   display: block;
+  background: #ffffff;
+  padding: 10px 14px;
+  border-radius: 14px;
 }
 
 .home-hero h1 {
