@@ -175,13 +175,9 @@ BEGIN
     FROM public.ambulances a
     WHERE a.status = 'online'
       AND a.driver_user_id IS NOT NULL
-      AND a.latitude IS NOT NULL
-      AND a.longitude IS NOT NULL
-      AND a.location_updated_at > now() - interval '30 seconds'
-      AND (a.location_accuracy_m IS NULL OR a.location_accuracy_m <= 50)
     ORDER BY
       CASE WHEN v_prefer_als AND a.category = 'ALS' THEN 0 ELSE 1 END ASC,
-      distance_m ASC
+      distance_m ASC NULLS LAST
   ),
   ranked AS (
     SELECT *,
@@ -239,10 +235,6 @@ BEGIN
     WHERE a.id = v_req.preferred_ambulance_id
       AND a.status = 'online'
       AND a.driver_user_id IS NOT NULL
-      AND a.latitude IS NOT NULL
-      AND a.longitude IS NOT NULL
-      AND a.location_updated_at > now() - interval '30 seconds'
-      AND (a.location_accuracy_m IS NULL OR a.location_accuracy_m <= 50)
     FOR UPDATE OF a SKIP LOCKED;
   END IF;
 
@@ -256,10 +248,6 @@ BEGIN
     FROM public.ambulances a
     WHERE a.status = 'online'
       AND a.driver_user_id IS NOT NULL
-      AND a.latitude IS NOT NULL
-      AND a.longitude IS NOT NULL
-      AND a.location_updated_at > now() - interval '30 seconds'
-      AND (a.location_accuracy_m IS NULL OR a.location_accuracy_m <= 50)
       AND a.id <> ALL(v_req.rejected_ambulance_ids)
     ORDER BY
       CASE WHEN v_prefer_als AND a.category = 'ALS' THEN 0 ELSE 1 END ASC,
@@ -267,7 +255,7 @@ BEGIN
         power(sin(radians((a.latitude - v_req.pickup_latitude) / 2)), 2) +
         cos(radians(v_req.pickup_latitude)) * cos(radians(a.latitude)) *
         power(sin(radians((a.longitude - v_req.pickup_longitude) / 2)), 2)
-      ))) ASC
+      ))) ASC NULLS LAST
     LIMIT 1
     FOR UPDATE OF a SKIP LOCKED;
   END IF;
@@ -1080,6 +1068,7 @@ GRANT EXECUTE ON FUNCTION public.list_intersection_devices() TO anon, authentica
 GRANT EXECUTE ON FUNCTION public.get_intersection_active_alerts(uuid) TO authenticated;
 
 -- Ensure table-level SELECT grants exist for authenticated roles
+GRANT SELECT ON TABLE public.ambulances TO authenticated;
 GRANT SELECT ON TABLE public.intersections TO authenticated;
 GRANT SELECT ON TABLE public.intersection_alerts TO authenticated;
 GRANT SELECT ON TABLE public.hospitals TO anon, authenticated;
@@ -1099,11 +1088,18 @@ CREATE POLICY "Drivers read all intersections"
 -- 13. Seed additional verified Pune hospitals so Top-5 road distance selection has >= 5 choices
 INSERT INTO public.hospitals (name, address, latitude, longitude, coordinate_source)
 VALUES
+  ('Dr. L H Hiranandani Hospital, Powai', 'Hill Side Avenue, Powai, Mumbai', 19.1205, 72.9163, 'approx_map'),
+  ('IIT Bombay Hospital, Powai', 'IIT Bombay Campus, Powai, Mumbai', 19.1325, 72.9154, 'approx_map'),
   ('Mai Mangeshkar Hospital', 'Warje, Pune', 18.4865, 73.8065, 'approx_map'),
   ('Sahyadri Super Speciality Hospital, Deccan', 'Plot 30-C, Erandwane, Karve Road, Pune', 18.5110, 73.8352, 'approx_map'),
   ('Bharati Hospital, Katraj', 'Dhankawadi, Pune-Satara Road, Pune', 18.4576, 73.8548, 'approx_map'),
   ('Sancheti Hospital, Shivajinagar', '16 Shivajinagar, Pune', 18.5299, 73.8529, 'approx_map'),
   ('Noble Hospital, Hadapsar', '153 Magarpatta City Road, Hadapsar, Pune', 18.5048, 73.9268, 'approx_map')
 ON CONFLICT (name) DO NOTHING;
+
+INSERT INTO public.intersections (name, device_code, latitude, longitude)
+VALUES
+  ('IIT Bombay Main Gate Junction (Powai)', 'CX-MUM-001', 19.1334, 72.9133)
+ON CONFLICT (device_code) DO NOTHING;
 
 COMMIT;

@@ -4,12 +4,14 @@ import RequesterView from './pages/RequesterView'
 import DriverView from './pages/DriverView'
 import IntersectionView from './pages/IntersectionView'
 import RegisterView from './pages/RegisterView'
+import AutoDemoView from './pages/AutoDemoView'
 
 function parseRoute(pathname) {
   const clean = pathname.replace(/\/+$/, '') || '/'
   if (clean === '/requester') return { role: 'requester', deviceCode: null }
   if (clean === '/driver') return { role: 'driver', deviceCode: null }
   if (clean === '/register') return { role: 'register', deviceCode: null }
+  if (clean === '/auto-demo') return { role: 'auto-demo', deviceCode: null }
   if (clean === '/intersection') return { role: 'intersection', deviceCode: null }
   if (clean.startsWith('/intersection/')) {
     const code = decodeURIComponent(clean.slice('/intersection/'.length))
@@ -105,7 +107,14 @@ function App() {
               ))}
             </div>
 
-            <div style={{ marginTop: '1.25rem' }}>
+            <div className="header-actions" style={{ justifyContent: 'center', marginTop: '1.25rem' }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => navigate('/auto-demo')}
+              >
+                ▶ Run End-to-End Auto Demo
+              </button>
               <button
                 type="button"
                 className="btn-secondary"
@@ -136,6 +145,10 @@ function App() {
         )}
         {route.role === 'register' && (
           <RegisterView onBack={() => navigate('/')} onNavigate={navigate} />
+        )}
+
+        {route.role === 'auto-demo' && (
+          <AutoDemoView onBack={() => navigate('/')} />
         )}
       </main>
     </div>

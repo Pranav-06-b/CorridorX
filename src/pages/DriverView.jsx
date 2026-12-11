@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabaseClient'
-import {
-  fetchRoute
-} from '../services/osrm'
+import { fetchRoute, rankHospitalsByRoadDistance } from '../services/osrm'
 import LiveMap from '../components/LiveMap'
 import TripLifecycleBar from '../components/TripLifecycleBar'
 import {
@@ -13,21 +11,6 @@ import {
   formatDuration,
   haversineMeters
 } from '../utils/corridor'
-
-const FIXED_HOSPITALS = [
-  {
-    name: 'Deenanath Mangeshkar Hospital',
-    address: 'Erandwane, Pune',
-    latitude: 18.502,
-    longitude: 73.8328
-  },
-  {
-    name: 'Mai Mangeshkar Hospital',
-    address: 'Warje, Pune',
-    latitude: 18.4865,
-    longitude: 73.8065
-  }
-]
 
 export default function DriverView({ onBack }) {
   const [user, setUser] = useState(null)
@@ -40,24 +23,35 @@ export default function DriverView({ onBack }) {
   const [completedSummary, setCompletedSummary] = useState(null)
   const [intersections, setIntersections] = useState([])
   const [hospitals, setHospitals] = useState([])
+  const [rankedHospitals, setRankedHospitals] = useState([])
+  const [loadingHospitals, setLoadingHospitals] = useState(false)
+  const [hospitalRankError, setHospitalRankError] = useState('')
 
   // Route & guidance
   const [routeGeoJson, setRouteGeoJson] = useState(null)
   const [routeMeta, setRouteMeta] = useState({ distanceM: null, durationS: null, steps: [] })
   const [activeAlertIds, setActiveAlertIds] = useState([])
 
-  // GPS & connectivity (REQ-09)
+  // Real GPS & Controlled Test GPS Mode
   const [gps, setGps] = useState(null)
   const [gpsError, setGpsError] = useState('')
+  const [testGpsEnabled, setTestGpsEnabled] = useState(false)
+  const [testRouteStep, setTestRouteStep] = useState(0)
   const [isOnline, setIsOnline] = useState(() => navigator.onLine)
+  const [demoMode, setDemoMode] = useState(false)
+  const [demoAmbStatus, setDemoAmbStatus] = useState('offline')
+  const [demoReq, setDemoReq] = useState(null)
+  const [demoStep, setDemoStep] = useState(0)
   const [error, setError] = useState('')
   const [secondsLeft, setSecondsLeft] = useState(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   const lastGpsSentRef = useRef(0)
+  const latestGpsRef = useRef(null)
   const requestRef = useRef(null)
   const intersectionsRef = useRef([])
   const gpsTrailRef = useRef([])
+  const testGpsEnabledRef = useRef(false)
 
   useEffect(() => {
     requestRef.current = request
@@ -66,6 +60,10 @@ export default function DriverView({ onBack }) {
   useEffect(() => {
     intersectionsRef.current = intersections
   }, [intersections])
+
+  useEffect(() => {
+    testGpsEnabledRef.current = testGpsEnabled
+  }, [testGpsEnabled])
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true)
@@ -102,6 +100,12 @@ export default function DriverView({ onBack }) {
     supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null)
+      if (!session?.user) {
+        setAmbulance(null)
+        setRequest(null)
+        setRouteGeoJson(null)
+        setRankedHospitals([])
+      }
     })
     return () => sub.subscription.unsubscribe()
   }, [])
@@ -118,14 +122,20 @@ export default function DriverView({ onBack }) {
       setAmbulance(ambData)
     }
 
-    const { data: intData } = await supabase.from('intersections').select('*')
-    if (intData) setIntersections(intData)
+    const { data: intData, error: intErr } = await supabase.from('intersections').select('*')
+    if (intErr) {
+      setError(`Could not load intersections: ${intErr.message}`)
+    } else if (intData) {
+      setIntersections(intData)
+    }
 
-    const { data: hospData } = await supabase
+    const { data: hospData, error: hospErr } = await supabase
       .from('hospitals')
       .select('*')
       .eq('is_active', true)
-    if (hospData) {
+    if (hospErr) {
+      setHospitalRankError(`Could not load hospitals from database: ${hospErr.message}`)
+    } else if (hospData) {
       setHospitals(hospData)
     }
   }, [user])
@@ -195,87 +205,115 @@ export default function DriverView({ onBack }) {
     }
   }, [request])
 
-  // Foreground GPS watchPosition -> send every ~3s (REQ-09)
+  const sendLocationAndEvaluateAlerts = useCallback(async (coordsObj) => {
+    if (!coordsObj || !navigator.onLine) return
+    const activeReq = requestRef.current
+
+    if (
+      activeReq &&
+      ['accepted', 'en_route_to_pickup', 'en_route_to_hospital'].includes(activeReq.status)
+    ) {
+      gpsTrailRef.current.push({ lat: coordsObj.lat, lng: coordsObj.lng })
+    }
+
+    const { error: locErr } = await supabase.rpc('update_driver_location', {
+      p_latitude: coordsObj.lat,
+      p_longitude: coordsObj.lng,
+      p_heading: coordsObj.heading ?? null,
+      p_accuracy_m: coordsObj.accuracy ?? null,
+      p_request_id: activeReq?.id ?? null
+    })
+    if (locErr) {
+      setError(`GPS sync reconnecting: ${locErr.message}`)
+      return
+    }
+
+    // Automatic route-aware intersection alert check (REQ-07/09)
+    if (
+      activeReq &&
+      ['accepted', 'en_route_to_pickup', 'en_route_to_hospital'].includes(activeReq.status) &&
+      coordsObj.accuracy != null &&
+      coordsObj.accuracy <= GPS_ACCURACY_LIMIT_M
+    ) {
+      const nextActive = []
+      for (const intItem of intersectionsRef.current) {
+        const dist = haversineMeters(
+          coordsObj.lat,
+          coordsObj.lng,
+          intItem.latitude,
+          intItem.longitude
+        )
+        if (dist <= ALERT_TRIGGER_DISTANCE_M) {
+          const { data: triggered, error: trigErr } = await supabase.rpc(
+            'trigger_intersection_alert',
+            {
+              p_request_id: activeReq.id,
+              p_intersection_id: intItem.id
+            }
+          )
+          if (trigErr) {
+            setError(`Intersection alert error: ${trigErr.message}`)
+          } else if (triggered) {
+            nextActive.push(intItem.id)
+          }
+        } else if (dist > 30) {
+          await supabase.rpc('clear_intersection_alert', {
+            p_request_id: activeReq.id,
+            p_intersection_id: intItem.id
+          })
+        }
+      }
+      setActiveAlertIds(nextActive)
+    }
+  }, [])
+
+  // Foreground real GPS watchPosition + stationary keep-alive heartbeat (~5s)
   useEffect(() => {
     if (!user || !navigator.geolocation) return
+
+    const handlePosition = (pos) => {
+      if (testGpsEnabledRef.current) return
+      const nextGps = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        heading: pos.coords.heading,
+        accuracy: pos.coords.accuracy,
+        updatedAt: Date.now(),
+        isSimulated: false
+      }
+      latestGpsRef.current = nextGps
+      setGps(nextGps)
+      setGpsError('')
+
+      const now = Date.now()
+      if (now - lastGpsSentRef.current < 3000) return
+      lastGpsSentRef.current = now
+      sendLocationAndEvaluateAlerts(nextGps)
+    }
+
     const watchId = navigator.geolocation.watchPosition(
-      async (pos) => {
-        const nextGps = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          heading: pos.coords.heading,
-          accuracy: pos.coords.accuracy,
-          updatedAt: Date.now()
-        }
-        setGps(nextGps)
-        setGpsError('')
-
-        const activeReq = requestRef.current
-        if (activeReq && ['accepted', 'en_route_to_pickup', 'en_route_to_hospital'].includes(activeReq.status)) {
-          gpsTrailRef.current.push({ lat: nextGps.lat, lng: nextGps.lng })
-        }
-
-        const now = Date.now()
-        if (now - lastGpsSentRef.current < 3000 || !navigator.onLine) return
-        lastGpsSentRef.current = now
-
-        const { error: locErr } = await supabase.rpc('update_driver_location', {
-          p_latitude: nextGps.lat,
-          p_longitude: nextGps.lng,
-          p_heading: nextGps.heading,
-          p_accuracy_m: nextGps.accuracy,
-          p_request_id: activeReq?.id ?? null
-        })
-        if (locErr) {
-          setError(`GPS sync reconnecting: ${locErr.message}`)
-          return
-        }
-
-        // Automatic route-aware intersection alert check (REQ-07/09)
-        if (
-          activeReq &&
-          ['accepted', 'en_route_to_pickup', 'en_route_to_hospital'].includes(activeReq.status) &&
-          nextGps.accuracy != null &&
-          nextGps.accuracy <= GPS_ACCURACY_LIMIT_M
-        ) {
-          const nextActive = []
-          for (const intItem of intersectionsRef.current) {
-            const dist = haversineMeters(
-              nextGps.lat,
-              nextGps.lng,
-              intItem.latitude,
-              intItem.longitude
-            )
-            if (dist <= ALERT_TRIGGER_DISTANCE_M) {
-              const { data: triggered, error: trigErr } = await supabase.rpc(
-                'trigger_intersection_alert',
-                {
-                  p_request_id: activeReq.id,
-                  p_intersection_id: intItem.id
-                }
-              )
-              if (trigErr) {
-                setError(`Intersection alert error: ${trigErr.message}`)
-              } else if (triggered) {
-                nextActive.push(intItem.id)
-              }
-            } else if (dist > 30) {
-              await supabase.rpc('clear_intersection_alert', {
-                p_request_id: activeReq.id,
-                p_intersection_id: intItem.id
-              })
-            }
-          }
-          setActiveAlertIds(nextActive)
-        }
-      },
+      handlePosition,
       (err) => {
-        setGpsError(`GPS error: ${err.message}`)
+        if (!testGpsEnabledRef.current) setGpsError(`GPS error: ${err.message}`)
       },
       { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
     )
-    return () => navigator.geolocation.clearWatch(watchId)
-  }, [user])
+
+    // Keep stationary online devices fresh in DB so dispatch & requester discovery work reliably
+    const heartbeat = setInterval(() => {
+      if (testGpsEnabledRef.current || !navigator.onLine) return
+      const now = Date.now()
+      if (now - lastGpsSentRef.current >= 5000 && latestGpsRef.current) {
+        lastGpsSentRef.current = now
+        sendLocationAndEvaluateAlerts({ ...latestGpsRef.current, updatedAt: now })
+      }
+    }, 5000)
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId)
+      clearInterval(heartbeat)
+    }
+  }, [user, sendLocationAndEvaluateAlerts])
 
   // Fetch OSRM route to pickup when accepted
   useEffect(() => {
@@ -308,17 +346,36 @@ export default function DriverView({ onBack }) {
     }
   }, [request, gps, routeGeoJson, pollAssignedRequest])
 
-  // Build the 2 fixed hospitals (Deenanath & Mai Mangeshkar), matching DB IDs when present
-  const selectableHospitals = useMemo(
-    () =>
-      FIXED_HOSPITALS.map((fixed) => {
-        const dbMatch = hospitals.find(
-          (h) => h.name?.toLowerCase().includes(fixed.name.split(' ')[0].toLowerCase())
-        )
-        return dbMatch ? { ...fixed, ...dbMatch } : fixed
-      }),
-    [hospitals]
-  )
+  // Rank 5 nearest hospitals from Supabase via OSRM road distance (REQ-05 / REQ-14)
+  const computeNearestHospitals = useCallback(() => {
+    if (request?.status !== 'hospital_selection') return
+    if (hospitals.length === 0) {
+      setRankedHospitals([])
+      return
+    }
+    setLoadingHospitals(true)
+    setHospitalRankError('')
+    const fromLat = gps?.lat ?? request.pickup_latitude
+    const fromLng = gps?.lng ?? request.pickup_longitude
+
+    rankHospitalsByRoadDistance(fromLat, fromLng, hospitals)
+      .then((ranked) => {
+        setRankedHospitals(ranked)
+        setLoadingHospitals(false)
+      })
+      .catch((err) => {
+        setRankedHospitals([])
+        setLoadingHospitals(false)
+        setHospitalRankError(`Road distance routing unavailable: ${err.message}`)
+      })
+  }, [request, hospitals, gps])
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      computeNearestHospitals()
+    }, 0)
+    return () => clearTimeout(t)
+  }, [computeNearestHospitals])
 
   const routeIntersections = useMemo(
     () => findIntersectionsAlongRoute(routeGeoJson, intersections, gps, activeAlertIds),
@@ -343,6 +400,9 @@ export default function DriverView({ onBack }) {
     if (rpcErr) {
       setError(rpcErr.message)
       return
+    }
+    if (next === 'online' && latestGpsRef.current) {
+      await sendLocationAndEvaluateAlerts(latestGpsRef.current)
     }
     loadDriverData()
   }
@@ -370,7 +430,11 @@ export default function DriverView({ onBack }) {
   }
 
   const handleConfirmPickup = async () => {
-    await supabase.rpc('confirm_pickup', { p_request_id: request.id })
+    const { error: rpcErr } = await supabase.rpc('confirm_pickup', { p_request_id: request.id })
+    if (rpcErr) {
+      setError(`Could not confirm pickup: ${rpcErr.message}`)
+      return
+    }
     setRouteGeoJson(null)
     setRouteMeta({ distanceM: null, durationS: null, steps: [] })
     pollAssignedRequest()
@@ -379,32 +443,9 @@ export default function DriverView({ onBack }) {
   const handleSelectHospital = async (hosp) => {
     try {
       setError('')
-      let hospitalRecord = hosp
-
-      // Ensure hospital exists in DB (e.g. Mai Mangeshkar if not yet seeded)
-      if (!hospitalRecord.id) {
-        const { data: regData, error: regErr } = await supabase.rpc('register_custom_hospital', {
-          p_name: hosp.name,
-          p_address: hosp.address || 'Pune, Maharashtra',
-          p_latitude: hosp.latitude,
-          p_longitude: hosp.longitude
-        })
-        if (regErr) {
-          setError(`Could not register hospital: ${regErr.message}`)
-          return
-        }
-        hospitalRecord = regData
-        loadDriverData()
-      }
-
       const fromLat = gps?.lat ?? request.pickup_latitude
       const fromLng = gps?.lng ?? request.pickup_longitude
-      const route = await fetchRoute(
-        fromLat,
-        fromLng,
-        hospitalRecord.latitude,
-        hospitalRecord.longitude
-      )
+      const route = await fetchRoute(fromLat, fromLng, hosp.latitude, hosp.longitude)
       setRouteGeoJson(route.geometry)
       setRouteMeta({
         distanceM: route.distanceM,
@@ -414,7 +455,7 @@ export default function DriverView({ onBack }) {
 
       let res = await supabase.rpc('select_hospital', {
         p_request_id: request.id,
-        p_hospital_id: hospitalRecord.id,
+        p_hospital_id: hosp.id,
         p_route_geojson: route.geometry,
         p_distance_m: route.distanceM,
         p_duration_s: route.durationS
@@ -422,7 +463,7 @@ export default function DriverView({ onBack }) {
       if (res.error && (res.error.code === 'PGRST202' || res.error.message?.includes('p_distance_m'))) {
         res = await supabase.rpc('select_hospital', {
           p_request_id: request.id,
-          p_hospital_id: hospitalRecord.id,
+          p_hospital_id: hosp.id,
           p_route_geojson: route.geometry
         })
       }
@@ -470,7 +511,8 @@ export default function DriverView({ onBack }) {
       return
     }
 
-    const serverSummary = data && typeof data === 'object' && data.trip_summary ? data.trip_summary : fallbackSummary
+    const serverSummary =
+      data && typeof data === 'object' && data.trip_summary ? data.trip_summary : fallbackSummary
     setCompletedSummary({
       ...serverSummary,
       hospital_name: serverSummary.hospital_name || request?.hospital_name,
@@ -481,6 +523,7 @@ export default function DriverView({ onBack }) {
     setRequest(null)
     setRouteGeoJson(null)
     setRouteMeta({ distanceM: null, durationS: null, steps: [] })
+    setRankedHospitals([])
     setActiveAlertIds([])
     gpsTrailRef.current = []
     loadDriverData()
@@ -498,9 +541,30 @@ export default function DriverView({ onBack }) {
     setRequest(null)
     setRouteGeoJson(null)
     setRouteMeta({ distanceM: null, durationS: null, steps: [] })
+    setRankedHospitals([])
     setActiveAlertIds([])
     gpsTrailRef.current = []
-    loadDriverData()
+    await loadDriverData()
+    await pollAssignedRequest()
+  }
+
+  // Controlled Test GPS Mode: step along active route or jump near an intersection (clearly labeled simulated)
+  const handleStepAlongRoute = async () => {
+    const coords = routeGeoJson?.coordinates
+    if (!coords || coords.length < 2) return
+    const nextIdx = Math.min(coords.length - 1, testRouteStep + Math.max(1, Math.floor(coords.length / 8)))
+    setTestRouteStep(nextIdx)
+    const [lng, lat] = coords[nextIdx]
+    const simGps = {
+      lat,
+      lng,
+      heading: 90,
+      accuracy: 10,
+      updatedAt: Date.now(),
+      isSimulated: true
+    }
+    setGps(simGps)
+    await sendLocationAndEvaluateAlerts(simGps)
   }
 
   const gpsAgeS = gps ? Math.round((nowMs - gps.updatedAt) / 1000) : null
@@ -514,7 +578,20 @@ export default function DriverView({ onBack }) {
           <h1>Driver Dispatch &amp; Navigation</h1>
         </div>
         <div className="header-actions">
-          {user && (
+          <button
+            type="button"
+            className={demoMode ? 'btn-danger' : 'btn-secondary'}
+            onClick={() => {
+              setDemoMode((v) => !v)
+              setDemoAmbStatus('offline')
+              setDemoReq(null)
+              setDemoStep(0)
+              setError('')
+            }}
+          >
+            {demoMode ? 'Demo Mode: ON' : 'Demo Mode: OFF'}
+          </button>
+          {!demoMode && user && (
             <button className="back-button" onClick={() => supabase.auth.signOut()}>
               Sign Out
             </button>
@@ -524,6 +601,13 @@ export default function DriverView({ onBack }) {
           </button>
         </div>
       </div>
+
+      {demoMode && (
+        <div className="alert-banner alert-warning">
+          <strong>DEMO MODE ACTIVE (SIMULATED):</strong> Interactive simulated driver dispatch &amp;
+          navigation flow. Turn Demo Mode OFF to use real Supabase authentication &amp; dispatch.
+        </div>
+      )}
 
       {!isOnline && (
         <div className="alert-banner alert-error">
@@ -535,7 +619,239 @@ export default function DriverView({ onBack }) {
       {error && <div className="alert-banner alert-error">{error}</div>}
       {gpsError && <div className="alert-banner alert-error">{gpsError}</div>}
 
-      {!user ? (
+      {demoMode ? (
+        <div className="tracking-panel">
+          <div className="status-card">
+            <p>
+              <strong>Ambulance:</strong> MH12-CX-0001 (ALS — Demo) | <strong>Status:</strong>{' '}
+              {demoAmbStatus.toUpperCase()}
+            </p>
+            <p>
+              <strong>Simulated GPS:</strong> 19.13340, 72.91330 (±10m)
+            </p>
+            <div className="header-actions" style={{ marginTop: '0.6rem' }}>
+              {demoAmbStatus !== 'busy' && (
+                <button
+                  className="btn-primary"
+                  onClick={() =>
+                    setDemoAmbStatus((s) => (s === 'online' ? 'offline' : 'online'))
+                  }
+                >
+                  {demoAmbStatus === 'online' ? 'Go Offline' : 'Go Online'}
+                </button>
+              )}
+              {demoAmbStatus === 'online' && !demoReq && (
+                <button
+                  className="btn-secondary"
+                  onClick={() => {
+                    setDemoReq({
+                      id: 'demo-req-driver',
+                      status: 'request_sent',
+                      emergency_type: 'Cardiac Arrest',
+                      victim_count: 1,
+                      requester_name: 'Demo Patient',
+                      requester_contact: '9876543210',
+                      pickup_latitude: 19.1334,
+                      pickup_longitude: 72.9133
+                    })
+                    setDemoStep(1)
+                  }}
+                >
+                  Simulate Incoming Request
+                </button>
+              )}
+            </div>
+          </div>
+
+          {demoReq && (
+            <TripLifecycleBar
+              status={demoReq.status}
+              hasTripSummary={demoReq.status === 'completed'}
+            />
+          )}
+
+          {demoReq?.status === 'request_sent' && (
+            <div className="alert-banner alert-warning">
+              <h3>Incoming Emergency Request (Demo)</h3>
+              <p>
+                {demoReq.emergency_type} • {demoReq.victim_count} victim(s) •{' '}
+                {demoReq.requester_name} ({demoReq.requester_contact})
+              </p>
+              <div className="header-actions" style={{ marginTop: '0.6rem' }}>
+                <button
+                  className="btn-primary"
+                  onClick={() => {
+                    setDemoAmbStatus('busy')
+                    setDemoReq((r) => ({ ...r, status: 'en_route_to_pickup' }))
+                    setDemoStep(2)
+                  }}
+                >
+                  Accept
+                </button>
+                <button
+                  className="btn-danger"
+                  onClick={() => {
+                    setDemoReq(null)
+                    setDemoStep(0)
+                  }}
+                >
+                  Reject
+                </button>
+              </div>
+            </div>
+          )}
+
+          {demoReq && demoReq.status !== 'request_sent' && demoReq.status !== 'completed' && (
+            <div className="status-card">
+              <h3>Active Trip (Demo Step {demoStep}): {demoReq.status.replace(/_/g, ' ').toUpperCase()}</h3>
+              {demoReq.hospital_name && (
+                <p>
+                  <strong>Destination Hospital:</strong> {demoReq.hospital_name}
+                </p>
+              )}
+              {demoReq.status === 'en_route_to_pickup' && (
+                <button
+                  className="btn-primary"
+                  style={{ marginTop: '0.6rem' }}
+                  onClick={() => {
+                    setDemoReq((r) => ({ ...r, status: 'hospital_selection' }))
+                    setDemoStep(3)
+                  }}
+                >
+                  Pickup
+                </button>
+              )}
+              {demoReq.status === 'hospital_selection' && (
+                <div className="hospital-list" style={{ marginTop: '0.6rem' }}>
+                  {[
+                    {
+                      name: 'IIT Bombay Hospital, Powai',
+                      address: 'IIT Bombay Campus, Powai, Mumbai',
+                      latitude: 19.1325,
+                      longitude: 72.9154,
+                      dist: '0.65 km'
+                    },
+                    {
+                      name: 'Dr. L H Hiranandani Hospital, Powai',
+                      address: 'Hill Side Avenue, Powai, Mumbai',
+                      latitude: 19.1205,
+                      longitude: 72.9163,
+                      dist: '1.85 km'
+                    },
+                    {
+                      name: 'Deenanath Mangeshkar Hospital',
+                      address: 'Erandwane, Pune',
+                      latitude: 18.502,
+                      longitude: 73.8328,
+                      dist: '—'
+                    },
+                    {
+                      name: 'Mai Mangeshkar Hospital',
+                      address: 'Warje, Pune',
+                      latitude: 18.4865,
+                      longitude: 73.8065,
+                      dist: '—'
+                    }
+                  ].map((h) => (
+                    <button
+                      key={h.name}
+                      className="role-button"
+                      onClick={() => {
+                        setDemoReq((r) => ({
+                          ...r,
+                          status: 'en_route_to_hospital',
+                          hospital_name: h.name,
+                          hospital_latitude: h.latitude,
+                          hospital_longitude: h.longitude
+                        }))
+                        setDemoStep(4)
+                      }}
+                    >
+                      <strong>{h.name}</strong> ({h.dist})
+                      <div className="hint-text">{h.address}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {demoReq.status === 'en_route_to_hospital' && (
+                <button
+                  className="btn-primary"
+                  style={{ marginTop: '0.6rem' }}
+                  onClick={() => {
+                    setDemoAmbStatus('online')
+                    setDemoReq((r) => ({ ...r, status: 'completed' }))
+                    setDemoStep(5)
+                  }}
+                >
+                  Complete Trip
+                </button>
+              )}
+            </div>
+          )}
+
+          {demoReq?.status === 'completed' && (
+            <div className="status-card summary-card">
+              <div className="section-row">
+                <h3>Operational Trip Summary (Demo)</h3>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setDemoReq(null)
+                    setDemoStep(0)
+                  }}
+                >
+                  Done / Standby
+                </button>
+              </div>
+              <div className="summary-grid">
+                <div>
+                  <span className="summary-label">Hospital</span>
+                  <strong>{demoReq.hospital_name}</strong>
+                </div>
+                <div>
+                  <span className="summary-label">Total Distance</span>
+                  <strong>2.45 km</strong>
+                </div>
+                <div>
+                  <span className="summary-label">Time to Pickup</span>
+                  <strong>3m 10s</strong>
+                </div>
+                <div>
+                  <span className="summary-label">Pickup to Hospital</span>
+                  <strong>4m 20s</strong>
+                </div>
+                <div>
+                  <span className="summary-label">Total Duration</span>
+                  <strong>7m 30s</strong>
+                </div>
+                <div>
+                  <span className="summary-label">Alerts Triggered</span>
+                  <strong>1 advance alert</strong>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <LiveMap
+            pickup={
+              demoReq?.pickup_latitude != null
+                ? { lat: demoReq.pickup_latitude, lng: demoReq.pickup_longitude }
+                : null
+            }
+            ambulance={{ lat: 19.1334, lng: 72.9133, label: 'MH12-CX-0001 (Demo)' }}
+            hospital={
+              demoReq?.hospital_latitude != null
+                ? {
+                    lat: demoReq.hospital_latitude,
+                    lng: demoReq.hospital_longitude,
+                    name: demoReq.hospital_name
+                  }
+                : null
+            }
+          />
+        </div>
+      ) : !user ? (
         <form className="card-form" onSubmit={handleLogin}>
           <h2>Driver Sign In</h2>
           <p className="hint-text">
@@ -569,14 +885,14 @@ export default function DriverView({ onBack }) {
               {ambulance?.status?.toUpperCase() || '—'}
             </p>
             <p>
-              <strong>Foreground GPS:</strong>{' '}
+              <strong>{gps?.isSimulated ? 'Simulated Test GPS:' : 'Foreground GPS:'}</strong>{' '}
               {gps ? (
                 <>
                   {gps.lat.toFixed(5)}, {gps.lng.toFixed(5)} (±{Math.round(gps.accuracy || 0)}m,{' '}
                   {gpsAgeS}s ago)
-                  {isGpsLowAccuracy && (
+                  {isGpsLowAccuracy && !gps.isSimulated && (
                     <span className="status-pill status-pill-warn" style={{ marginLeft: '0.5rem' }}>
-                      Accuracy &gt; 50m — intersection alerts paused
+                      Accuracy &gt; 50m — 200m intersection alerts paused
                     </span>
                   )}
                 </>
@@ -588,20 +904,43 @@ export default function DriverView({ onBack }) {
               Keep this driver screen open in the foreground during trips. Follow all traffic rules
               and signals.
             </p>
-            {ambulance?.status !== 'busy' && (
+            <div className="header-actions" style={{ marginTop: '0.6rem' }}>
+              {ambulance?.status !== 'busy' && (
+                <button className="btn-primary" onClick={handleToggleStatus}>
+                  {ambulance?.status === 'online' ? 'Go Offline' : 'Go Online'}
+                </button>
+              )}
               <button
-                className="btn-primary"
-                style={{ marginTop: '0.6rem' }}
-                onClick={handleToggleStatus}
+                type="button"
+                className="btn-secondary"
+                onClick={() => setTestGpsEnabled((v) => !v)}
               >
-                {ambulance?.status === 'online' ? 'Go Offline' : 'Go Online'}
+                {testGpsEnabled ? 'Exit Controlled Test GPS Mode' : 'Test GPS Mode (Simulated)'}
               </button>
+            </div>
+
+            {testGpsEnabled && (
+              <div className="alert-banner alert-warning" style={{ marginTop: '0.75rem', marginBottom: 0 }}>
+                <p>
+                  <strong>CONTROLLED TEST GPS MODE ACTIVE</strong> (Simulated movement only — not
+                  real device GPS). Feeds coordinates through backend GPS &amp; intersection alert
+                  RPCs.
+                </p>
+                {routeGeoJson?.coordinates?.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ marginTop: '0.45rem' }}
+                    onClick={handleStepAlongRoute}
+                  >
+                    Simulate Step Along Active Route
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
-          {request && (
-            <TripLifecycleBar status={request.status} hasTripSummary={false} />
-          )}
+          {request && <TripLifecycleBar status={request.status} hasTripSummary={false} />}
 
           {request?.status === 'request_sent' && secondsLeft !== 0 && (
             <div className="alert-banner alert-warning">
@@ -670,19 +1009,57 @@ export default function DriverView({ onBack }) {
 
               {request.status === 'hospital_selection' && (
                 <div style={{ marginTop: '0.75rem' }}>
-                  <h4>Select Destination Hospital</h4>
-                  <div className="hospital-list">
-                    {selectableHospitals.map((h) => (
-                      <button
-                        key={h.name}
-                        className="role-button"
-                        onClick={() => handleSelectHospital(h)}
-                      >
-                        <strong>{h.name}</strong>
-                        {h.address && <div className="hint-text">{h.address}</div>}
-                      </button>
-                    ))}
+                  <div className="section-row">
+                    <h4>5 Nearest Hospitals (OSRM Road Distance)</h4>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        loadDriverData()
+                        computeNearestHospitals()
+                      }}
+                    >
+                      Refresh Hospitals
+                    </button>
                   </div>
+
+                  {hospitalRankError ? (
+                    <div className="alert-banner alert-error" style={{ marginTop: '0.5rem' }}>
+                      <p>{hospitalRankError}</p>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          loadDriverData()
+                          computeNearestHospitals()
+                        }}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : loadingHospitals || rankedHospitals.length === 0 ? (
+                    <div className="alert-banner alert-warning" style={{ marginTop: '0.5rem' }}>
+                      <p>
+                        {hospitals.length === 0
+                          ? 'No active hospitals returned from Supabase.'
+                          : 'Computing road distances via OSRM...'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="hospital-list">
+                      {rankedHospitals.map((h) => (
+                        <button
+                          key={h.id}
+                          className="role-button"
+                          onClick={() => handleSelectHospital(h)}
+                        >
+                          <strong>{h.name}</strong> — {formatDistance(h.roadDistanceM)} (
+                          {formatDuration(h.roadDurationS)})
+                          {h.address && <div className="hint-text">{h.address}</div>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

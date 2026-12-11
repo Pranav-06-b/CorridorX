@@ -12,13 +12,6 @@ import {
 const STORAGE_KEY = 'corridorx_requester_trip'
 
 export default function RequesterView({ onBack }) {
-  // REQ-10: Explicit Login / Guest policy
-  const [user, setUser] = useState(null)
-  const [showAuthPanel, setShowAuthPanel] = useState(false)
-  const [authEmail, setAuthEmail] = useState('')
-  const [authPassword, setAuthPassword] = useState('')
-  const [authError, setAuthError] = useState('')
-
   const [gps, setGps] = useState(null)
   const [gpsError, setGpsError] = useState('')
   const [patientName, setPatientName] = useState('')
@@ -29,6 +22,7 @@ export default function RequesterView({ onBack }) {
 
   // REQ-01: Nearby online & fresh-GPS ambulance discovery
   const [availableAmbulances, setAvailableAmbulances] = useState([])
+  const [loadingAmbulances, setLoadingAmbulances] = useState(false)
   const [discoveryNotice, setDiscoveryNotice] = useState('')
   const [selectedAmbulanceId, setSelectedAmbulanceId] = useState(null)
 
@@ -41,9 +35,12 @@ export default function RequesterView({ onBack }) {
     }
   })
   const [trip, setTrip] = useState(null)
+  const [loadingTrip, setLoadingTrip] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [isOnline, setIsOnline] = useState(() => navigator.onLine)
+  const [demoMode, setDemoMode] = useState(false)
+  const [demoTrip, setDemoTrip] = useState(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
@@ -60,27 +57,6 @@ export default function RequesterView({ onBack }) {
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 2000)
     return () => clearInterval(timer)
-  }, [])
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      const u = data.session?.user ?? null
-      setUser(u)
-      if (u) {
-        const autoPhone = u.phone || u.user_metadata?.phone || ''
-        if (autoPhone) setRequesterContact((prev) => prev || autoPhone)
-      }
-    })
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, authSession) => {
-      const u = authSession?.user ?? null
-      setUser(u)
-      if (u) {
-        const autoPhone = u.phone || u.user_metadata?.phone || ''
-        if (autoPhone) setRequesterContact((prev) => prev || autoPhone)
-        setShowAuthPanel(false)
-      }
-    })
-    return () => sub.subscription.unsubscribe()
   }, [])
 
   const detectLocation = useCallback(() => {
@@ -115,19 +91,15 @@ export default function RequesterView({ onBack }) {
 
   const loadAvailableAmbulances = useCallback(async () => {
     if (!gps || session) return
+    setLoadingAmbulances(true)
     const { data, error: rpcErr } = await supabase.rpc('list_available_ambulances', {
       p_latitude: gps.lat,
       p_longitude: gps.lng,
       p_emergency_type: emergencyType
     })
+    setLoadingAmbulances(false)
     if (rpcErr) {
-      if (rpcErr.code === 'PGRST202' || rpcErr.message?.includes('list_available_ambulances')) {
-        setDiscoveryNotice(
-          'Automatic matching will assign the nearest suitable online ambulance upon submit.'
-        )
-      } else {
-        setDiscoveryNotice(`Ambulance discovery unavailable: ${rpcErr.message}`)
-      }
+      setDiscoveryNotice(`Ambulance discovery error: ${rpcErr.message}`)
       setAvailableAmbulances([])
       return
     }
@@ -150,12 +122,14 @@ export default function RequesterView({ onBack }) {
   const fetchTrip = useCallback(async () => {
     if (!session?.id || !session?.access_token) return
     if (!navigator.onLine) return
+    setLoadingTrip((prev) => prev || !trip)
     const { data, error: rpcErr } = await supabase.rpc('get_requester_trip', {
       p_request_id: session.id,
       p_token: session.access_token
     })
+    setLoadingTrip(false)
     if (rpcErr) {
-      setError(`Live tracking reconnecting: ${rpcErr.message}`)
+      setError(`Live tracking error: ${rpcErr.message}`)
       return
     }
     setError('')
@@ -174,7 +148,7 @@ export default function RequesterView({ onBack }) {
         p_token: session.access_token
       })
     }
-  }, [session])
+  }, [session, trip])
 
   useEffect(() => {
     if (!session) return
@@ -188,7 +162,7 @@ export default function RequesterView({ onBack }) {
     }
   }, [session, fetchTrip])
 
-  // Realtime ambulance GPS updates without manual refresh
+  // Realtime ambulance GPS & request state updates without manual refresh
   const assignedAmbulanceId = trip?.ambulance?.id
   useEffect(() => {
     if (!assignedAmbulanceId) return
@@ -213,20 +187,39 @@ export default function RequesterView({ onBack }) {
     }
   }, [assignedAmbulanceId, fetchTrip])
 
-  const handleSignIn = async (e) => {
-    e.preventDefault()
-    setAuthError('')
-    const { error: signErr } = await supabase.auth.signInWithPassword({
-      email: authEmail,
-      password: authPassword
-    })
-    if (signErr) setAuthError(signErr.message)
-  }
-
   const handleSubmit = async (e) => {
     e.preventDefault()
     const victimCount =
       victimChoice === 'Other' ? parseInt(customVictims, 10) : parseInt(victimChoice, 10)
+
+    if (demoMode) {
+      const lat = gps?.lat ?? 19.1334
+      const lng = gps?.lng ?? 72.9133
+      setDemoTrip({
+        id: 'demo-req-1',
+        status: 'accepted',
+        emergency_type: emergencyType,
+        victim_count: victimCount,
+        pickup_latitude: lat,
+        pickup_longitude: lng,
+        hospital_name: null,
+        hospital_latitude: null,
+        hospital_longitude: null,
+        route_distance_m: 1450,
+        route_duration_s: 240,
+        ambulance: {
+          id: 'demo-amb-1',
+          vehicle_number: 'MH12-CX-0001',
+          category: 'ALS',
+          driver_name: 'Demo Driver (Simulated)',
+          latitude: lat + 0.006,
+          longitude: lng + 0.006,
+          location_updated_at: new Date().toISOString()
+        },
+        trip_summary: null
+      })
+      return
+    }
 
     const validationError = validateRequestInput({
       requesterName: patientName,
@@ -254,8 +247,11 @@ export default function RequesterView({ onBack }) {
       p_preferred_ambulance_id: selectedAmbulanceId
     })
 
-    // Graceful fallback if Stage 3 migration hasn't been applied yet
-    if (result.error && (result.error.code === 'PGRST202' || result.error.message?.includes('p_preferred_ambulance_id'))) {
+    // Graceful fallback if Stage 3 7-arg overload isn't active yet
+    if (
+      result.error &&
+      (result.error.code === 'PGRST202' || result.error.message?.includes('p_preferred_ambulance_id'))
+    ) {
       result = await supabase.rpc('create_emergency_request', {
         p_requester_name: patientName.trim() || 'Guest',
         p_requester_contact: requesterContact.trim(),
@@ -297,8 +293,68 @@ export default function RequesterView({ onBack }) {
     setSelectedAmbulanceId(null)
   }
 
+  const handleAdvanceDemo = () => {
+    setDemoTrip((prev) => {
+      if (!prev) return null
+      if (prev.status === 'accepted') {
+        return {
+          ...prev,
+          status: 'en_route_to_pickup',
+          ambulance: {
+            ...prev.ambulance,
+            latitude: prev.pickup_latitude + 0.002,
+            longitude: prev.pickup_longitude + 0.002,
+            location_updated_at: new Date().toISOString()
+          }
+        }
+      }
+      if (prev.status === 'en_route_to_pickup') {
+        return {
+          ...prev,
+          status: 'en_route_to_hospital',
+          hospital_name: 'Dr. L H Hiranandani Hospital, Powai',
+          hospital_latitude: 19.1205,
+          hospital_longitude: 72.9163,
+          route_distance_m: 2100,
+          route_duration_s: 310,
+          ambulance: {
+            ...prev.ambulance,
+            latitude: prev.pickup_latitude,
+            longitude: prev.pickup_longitude,
+            location_updated_at: new Date().toISOString()
+          }
+        }
+      }
+      if (prev.status === 'en_route_to_hospital') {
+        return {
+          ...prev,
+          status: 'completed',
+          completed_at: new Date().toISOString(),
+          ambulance: {
+            ...prev.ambulance,
+            latitude: 19.1205,
+            longitude: 72.9163,
+            location_updated_at: new Date().toISOString()
+          },
+          trip_summary: {
+            hospital_name: 'Dr. L H Hiranandani Hospital, Powai',
+            total_distance_m: 3550,
+            time_to_pickup_s: 210,
+            pickup_to_hospital_s: 295,
+            total_duration_s: 505,
+            alerts_triggered_count: 1
+          }
+        }
+      }
+      return prev
+    })
+  }
+
+  const activeTrip = demoMode ? demoTrip : trip
+  const hasActiveSession = demoMode ? Boolean(demoTrip) : Boolean(session)
+
   const canCancel =
-    trip && ['searching', 'request_sent', 'accepted', 'en_route_to_pickup'].includes(trip.status)
+    activeTrip && ['searching', 'request_sent', 'accepted', 'en_route_to_pickup'].includes(activeTrip.status)
 
   const ambulanceGpsAgeS = useMemo(() => {
     const updated = trip?.ambulance?.location_updated_at
@@ -317,69 +373,29 @@ export default function RequesterView({ onBack }) {
           <span className="badge badge-requester">Victim / Requester</span>
           <h1>Emergency Request &amp; Live Tracking</h1>
         </div>
-        <button className="back-button" onClick={onBack}>
-          Switch Role
-        </button>
-      </div>
-
-      {/* REQ-10: Explicit Guest / Auth Policy */}
-      <div className="policy-bar">
-        {user ? (
-          <>
-            <span>
-              Signed in as <strong>{user.email || user.phone}</strong> (contact auto-fill enabled)
-            </span>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => supabase.auth.signOut()}
-            >
-              Sign Out
-            </button>
-          </>
-        ) : (
-          <>
-            <span>
-              <strong>Access Mode: Guest Emergency Access</strong> (no login required to request help;
-              sign in optional to auto-fill contact)
-            </span>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setShowAuthPanel((v) => !v)}
-            >
-              {showAuthPanel ? 'Close Sign In' : 'Sign In (Optional)'}
-            </button>
-          </>
-        )}
-      </div>
-
-      {showAuthPanel && !user && (
-        <form className="card-form" style={{ marginBottom: '1rem' }} onSubmit={handleSignIn}>
-          <h3>Requester Sign In (Optional)</h3>
-          {authError && <p className="error-text">{authError}</p>}
-          <label>
-            Email
-            <input
-              type="email"
-              required
-              value={authEmail}
-              onChange={(e) => setAuthEmail(e.target.value)}
-            />
-          </label>
-          <label>
-            Password
-            <input
-              type="password"
-              required
-              value={authPassword}
-              onChange={(e) => setAuthPassword(e.target.value)}
-            />
-          </label>
-          <button type="submit" className="btn-primary">
-            Sign In
+        <div className="header-actions">
+          <button
+            type="button"
+            className={demoMode ? 'btn-danger' : 'btn-secondary'}
+            onClick={() => {
+              setDemoMode((v) => !v)
+              setDemoTrip(null)
+              setError('')
+            }}
+          >
+            {demoMode ? 'Demo Mode: ON' : 'Demo Mode: OFF'}
           </button>
-        </form>
+          <button className="back-button" onClick={onBack}>
+            Switch Role
+          </button>
+        </div>
+      </div>
+
+      {demoMode && (
+        <div className="alert-banner alert-warning">
+          <strong>DEMO MODE ACTIVE (SIMULATED):</strong> Simulated requester workflow for live
+          presentations. Turn Demo Mode OFF to use real Supabase dispatch.
+        </div>
       )}
 
       {!isOnline && (
@@ -389,9 +405,23 @@ export default function RequesterView({ onBack }) {
         </div>
       )}
 
-      {error && <div className="alert-banner alert-error">{error}</div>}
+      {error && (
+        <div className="alert-banner alert-error">
+          <p>{error}</p>
+          {session && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ marginTop: '0.5rem' }}
+              onClick={handleNewRequest}
+            >
+              Reset Local Session &amp; Start New Request
+            </button>
+          )}
+        </div>
+      )}
 
-      {!session ? (
+      {!hasActiveSession ? (
         <form className="card-form" onSubmit={handleSubmit}>
           <div className="gps-box">
             <div>
@@ -480,17 +510,19 @@ export default function RequesterView({ onBack }) {
                 type="button"
                 className="btn-secondary"
                 onClick={loadAvailableAmbulances}
-                disabled={!gps}
+                disabled={!gps || loadingAmbulances}
               >
-                Refresh List
+                {loadingAmbulances ? 'Checking...' : 'Refresh List'}
               </button>
             </div>
             {discoveryNotice ? (
-              <p className="hint-text">{discoveryNotice}</p>
+              <div className="alert-banner alert-warning" style={{ marginTop: '0.35rem' }}>
+                <p>{discoveryNotice}</p>
+              </div>
             ) : availableAmbulances.length === 0 ? (
               <p className="hint-text">
-                No online ambulances with recent valid GPS (&lt;30s) found right now. Submitting
-                will place your request in the automatic dispatch queue.
+                No online ambulances with recent valid GPS found right now. Make sure the driver is
+                signed in and Online, or submit to join the dispatch queue.
               </p>
             ) : (
               <div className="ambulance-list">
@@ -515,15 +547,18 @@ export default function RequesterView({ onBack }) {
                   >
                     <div>
                       <strong>{amb.vehicle_number}</strong> ({amb.category})
+                      {amb.status && (
+                        <span className={amb.status === 'online' ? 'pill-recommended' : 'pill-muted'}>
+                          {amb.status.toUpperCase()}
+                        </span>
+                      )}
                       {amb.is_recommended && (
                         <span className="pill-recommended">Nearest Suitable</span>
                       )}
-                      {!amb.is_suitable && (
-                        <span className="pill-muted">Basic unit</span>
-                      )}
                     </div>
                     <small>
-                      {formatDistance(amb.distance_m)} away • GPS {amb.gps_age_seconds}s ago
+                      {amb.distance_m != null ? `${formatDistance(amb.distance_m)} away` : 'Location pending'} •{' '}
+                      {amb.gps_age_seconds != null ? `GPS ${amb.gps_age_seconds}s ago` : 'No GPS yet'}
                     </small>
                   </button>
                 ))}
@@ -531,21 +566,21 @@ export default function RequesterView({ onBack }) {
             )}
           </div>
 
-          <button type="submit" className="btn-primary" disabled={submitting || !gps}>
+          <button type="submit" className="btn-primary" disabled={submitting || (!gps && !demoMode)}>
             {submitting ? 'Dispatching...' : 'Request Ambulance'}
           </button>
         </form>
       ) : (
         <div className="tracking-panel">
-          {trip && (
+          {activeTrip && (
             <TripLifecycleBar
-              status={trip.status}
-              hasTripSummary={Boolean(trip.trip_summary)}
-              lastDispatchEvent={trip.last_dispatch_event}
+              status={activeTrip.status}
+              hasTripSummary={Boolean(activeTrip.trip_summary)}
+              lastDispatchEvent={activeTrip.last_dispatch_event}
             />
           )}
 
-          {isTrackingStale && (
+          {!demoMode && isTrackingStale && (
             <div className="alert-banner alert-warning">
               Live tracking temporarily delayed — last ambulance GPS update was {ambulanceGpsAgeS}s
               ago. Waiting for driver connectivity...
@@ -553,105 +588,118 @@ export default function RequesterView({ onBack }) {
           )}
 
           <div className="status-card">
-            <h2>Status: {trip?.status?.replace(/_/g, ' ').toUpperCase() || 'LOADING...'}</h2>
-            {trip?.ambulance && (
+            <h2>
+              Status:{' '}
+              {loadingTrip && !activeTrip
+                ? 'LOADING TRIP...'
+                : activeTrip?.status?.replace(/_/g, ' ').toUpperCase() || 'LOADING...'}
+            </h2>
+            {activeTrip?.ambulance && (
               <p>
-                <strong>Ambulance:</strong> {trip.ambulance.vehicle_number || 'Assigned'} (
-                {trip.ambulance.category}) — Driver: {trip.ambulance.driver_name}
+                <strong>Ambulance:</strong> {activeTrip.ambulance.vehicle_number || 'Assigned'} (
+                {activeTrip.ambulance.category}) — Driver: {activeTrip.ambulance.driver_name}
               </p>
             )}
-            {trip?.hospital_name && (
+            {activeTrip?.hospital_name && (
               <p>
-                <strong>Destination Hospital:</strong> {trip.hospital_name}
+                <strong>Destination Hospital:</strong> {activeTrip.hospital_name}
               </p>
             )}
-            {(trip?.route_distance_m != null || trip?.route_duration_s != null) && (
+            {(activeTrip?.route_distance_m != null || activeTrip?.route_duration_s != null) && (
               <p>
-                <strong>Route Info:</strong> {formatDistance(trip.route_distance_m)} •{' '}
-                <strong>ETA:</strong> {formatDuration(trip.route_duration_s)}
+                <strong>Route Info:</strong> {formatDistance(activeTrip.route_distance_m)} •{' '}
+                <strong>ETA:</strong> {formatDuration(activeTrip.route_duration_s)}
               </p>
             )}
-            {trip?.ambulance?.location_updated_at && (
-              <p className="hint-text">
-                Last GPS update: {ambulanceGpsAgeS}s ago
-              </p>
+            {!demoMode && activeTrip?.ambulance?.location_updated_at && (
+              <p className="hint-text">Last GPS update: {ambulanceGpsAgeS}s ago</p>
             )}
 
             <div className="header-actions" style={{ marginTop: '0.75rem' }}>
-              {canCancel && (
+              {demoMode && activeTrip && activeTrip.status !== 'completed' && (
+                <button type="button" className="btn-primary" onClick={handleAdvanceDemo}>
+                  Advance Demo Step
+                </button>
+              )}
+              {!demoMode && canCancel && (
                 <button className="btn-danger" onClick={handleCancel}>
                   Cancel Request
                 </button>
               )}
-              {trip && ['completed', 'cancelled', 'expired'].includes(trip.status) && (
-                <button className="btn-primary" onClick={handleNewRequest}>
+              {(demoMode
+                ? activeTrip?.status === 'completed'
+                : activeTrip && ['completed', 'cancelled', 'expired'].includes(activeTrip.status)) && (
+                <button
+                  className="btn-primary"
+                  onClick={() => (demoMode ? setDemoTrip(null) : handleNewRequest())}
+                >
                   New Request
                 </button>
               )}
             </div>
           </div>
 
-          {trip && (
+          {activeTrip && (
             <LiveMap
-              pickup={{ lat: trip.pickup_latitude, lng: trip.pickup_longitude }}
+              pickup={{ lat: activeTrip.pickup_latitude, lng: activeTrip.pickup_longitude }}
               ambulance={
-                trip.ambulance?.latitude != null
+                activeTrip.ambulance?.latitude != null
                   ? {
-                      lat: trip.ambulance.latitude,
-                      lng: trip.ambulance.longitude,
-                      label: trip.ambulance.vehicle_number || 'Ambulance'
+                      lat: activeTrip.ambulance.latitude,
+                      lng: activeTrip.ambulance.longitude,
+                      label: activeTrip.ambulance.vehicle_number || 'Ambulance'
                     }
                   : null
               }
               hospital={
-                trip.hospital_latitude != null
+                activeTrip.hospital_latitude != null
                   ? {
-                      lat: trip.hospital_latitude,
-                      lng: trip.hospital_longitude,
-                      name: trip.hospital_name
+                      lat: activeTrip.hospital_latitude,
+                      lng: activeTrip.hospital_longitude,
+                      name: activeTrip.hospital_name
                     }
                   : null
               }
-              routeGeoJson={trip.route_geojson}
+              routeGeoJson={activeTrip.route_geojson}
             />
           )}
 
-          {trip?.status === 'completed' && (
+          {activeTrip?.status === 'completed' && (
             <div className="status-card summary-card">
               <h3>Trip Summary</h3>
               <div className="summary-grid">
                 <div>
                   <span className="summary-label">Hospital</span>
-                  <strong>{trip.hospital_name || trip.trip_summary?.hospital_name || '—'}</strong>
+                  <strong>{activeTrip.hospital_name || activeTrip.trip_summary?.hospital_name || '—'}</strong>
                 </div>
                 <div>
                   <span className="summary-label">Total Distance</span>
-                  <strong>{formatDistance(trip.trip_summary?.total_distance_m)}</strong>
+                  <strong>{formatDistance(activeTrip.trip_summary?.total_distance_m)}</strong>
                 </div>
                 <div>
                   <span className="summary-label">Time to Pickup</span>
-                  <strong>{formatDuration(trip.trip_summary?.time_to_pickup_s)}</strong>
+                  <strong>{formatDuration(activeTrip.trip_summary?.time_to_pickup_s)}</strong>
                 </div>
                 <div>
                   <span className="summary-label">Pickup to Hospital</span>
-                  <strong>{formatDuration(trip.trip_summary?.pickup_to_hospital_s)}</strong>
+                  <strong>{formatDuration(activeTrip.trip_summary?.pickup_to_hospital_s)}</strong>
                 </div>
                 <div>
                   <span className="summary-label">Total Duration</span>
-                  <strong>{formatDuration(trip.trip_summary?.total_duration_s)}</strong>
+                  <strong>{formatDuration(activeTrip.trip_summary?.total_duration_s)}</strong>
                 </div>
                 <div>
                   <span className="summary-label">Intersection Alerts</span>
                   <strong>
-                    {trip.trip_summary?.alerts_triggered_count != null
-                      ? `${trip.trip_summary.alerts_triggered_count} advance alert(s)`
+                    {activeTrip.trip_summary?.alerts_triggered_count != null
+                      ? `${activeTrip.trip_summary.alerts_triggered_count} advance alert(s)`
                       : '—'}
                   </strong>
                 </div>
               </div>
               <p className="hint-text" style={{ marginTop: '0.5rem' }}>
                 Completed at{' '}
-                {trip.completed_at ? new Date(trip.completed_at).toLocaleTimeString() : '—'}.
+                {activeTrip.completed_at ? new Date(activeTrip.completed_at).toLocaleTimeString() : '—'}.
                 CorridorX provides advance intersection notifications only.
               </p>
             </div>

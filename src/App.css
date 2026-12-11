@@ -658,3 +658,114 @@
 .role-card-top {
   margin-bottom: 0.25rem;
 }
+
+.auto-demo-view {
+  max-width: 960px;
+  margin: 0 auto;
+  text-align: left;
+  padding: 1.25rem;
+  border-radius: 14px;
+  transition: background-color 0.3s ease;
+}
+
+.auto-demo-screen-red {
+  background: #7f1d1d;
+  color: #ffffff;
+  box-shadow: 0 0 0 100vmax #7f1d1d;
+  clip-path: inset(0 -100vmax);
+}
+
+.auto-demo-screen-red h1,
+.auto-demo-screen-red .lifecycle-title {
+  color: #ffffff;
+}
+
+.auto-demo-screen-red .status-card,
+.auto-demo-screen-red .lifecycle-bar {
+  color: #0f172a;
+}
+
+.auto-demo-screen-red .demo-int-emergency {
+  color: #ffffff;
+}
+
+.demo-step-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  margin-bottom: 0.9rem;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.demo-step-banner-red {
+  background: #991b1b;
+  color: #ffffff;
+  border-color: #fbbf24;
+}
+
+.auto-demo-view .emergency-flash-box {
+  max-width: 100%;
+  padding: 1.5rem;
+  margin-bottom: 1rem;
+  text-align: center;
+  color: #ffffff;
+}
+
+.auto-demo-grid-2x2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0.85rem;
+  margin-top: 1rem;
+}
+
+.demo-role-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.demo-icon {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.demo-int-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.demo-int-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.demo-int-row.active {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.demo-int-normal {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+.demo-int-emergency {
+  background: #991b1b;
+  color: #ffffff;
+  border-color: #fbbf24;
+}

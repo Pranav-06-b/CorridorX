@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
 
 const FALLBACK_DEVICES = [
+  { device_code: 'CX-MUM-001', name: 'IIT Bombay Main Gate Junction (Powai)' },
   { device_code: 'CX-PUNE-001', name: 'Warje Bridge Junction' },
   { device_code: 'CX-PUNE-002', name: 'MMCOE Karvenagar Junction' }
 ]
@@ -17,6 +18,7 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
   const [alerts, setAlerts] = useState([])
   const [connStatus, setConnStatus] = useState('connecting')
   const [isOnline, setIsOnline] = useState(() => navigator.onLine)
+  const [manualDemoAlert, setManualDemoAlert] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [error, setError] = useState('')
 
@@ -48,7 +50,13 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
   useEffect(() => {
     supabase.rpc('list_intersection_devices').then(({ data, error: rpcErr }) => {
       if (!rpcErr && Array.isArray(data) && data.length > 0) {
-        setDevices(data)
+        const merged = [...data]
+        for (const fb of FALLBACK_DEVICES) {
+          if (!merged.some((d) => d.device_code === fb.device_code)) {
+            merged.push(fb)
+          }
+        }
+        setDevices(merged)
       }
     })
   }, [])
@@ -71,6 +79,13 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
       setIntersection(null)
       return
     }
+    if (data.device_user_id && data.device_user_id !== user.id) {
+      setError(
+        `Unauthorized for ${deviceCode}: this account (${user.email}) is not assigned as device_user_id for ${deviceCode}.`
+      )
+      setIntersection(null)
+      return
+    }
     setError('')
     setIntersection(data)
   }, [user, deviceCode])
@@ -87,32 +102,19 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
   const fetchActiveAlerts = useCallback(async () => {
     if (!user || !intersectionId || !navigator.onLine) return
 
-    // Prefer Stage 3 RPC (auto-expires stale alerts + returns vehicle_number without patient data)
     const { data: rpcData, error: rpcErr } = await supabase.rpc('get_intersection_active_alerts', {
       p_intersection_id: intersectionId
     })
 
-    if (!rpcErr && Array.isArray(rpcData)) {
-      setError('')
-      setAlerts(rpcData)
-      return
-    }
-
-    // Fallback to direct RLS-scoped SELECT if Stage 3 migration hasn't been applied
-    const { data, error: dbErr } = await supabase
-      .from('intersection_alerts')
-      .select('id, approach_direction, status, triggered_at, ambulance_id')
-      .eq('intersection_id', intersectionId)
-      .eq('status', 'active')
-      .order('triggered_at', { ascending: true })
-
-    if (dbErr) {
-      setError(`Alert sync error: ${dbErr.message}`)
+    if (rpcErr) {
+      setError(`Alert authorization/sync error: ${rpcErr.message}`)
       setConnStatus('error')
+      setAlerts([])
       return
     }
+
     setError('')
-    setAlerts(data || [])
+    setAlerts(Array.isArray(rpcData) ? rpcData : [])
   }, [user, intersectionId])
 
   useEffect(() => {
@@ -202,7 +204,7 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
   const junctionName =
     intersection?.name || devices.find((d) => d.device_code === deviceCode)?.name || deviceCode
 
-  if (!user) {
+  if (!user && !manualDemoAlert) {
     return (
       <section className="role-view">
         <div className="role-view-header">
@@ -211,6 +213,13 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
             <h1>{junctionName}</h1>
           </div>
           <div className="header-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setManualDemoAlert(true)}
+            >
+              Demo Mode: OFF
+            </button>
             <button className="back-button" onClick={() => onSelectDevice(null)}>
               Change Device
             </button>
@@ -246,7 +255,7 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
     )
   }
 
-  const isEmergency = visibleAlerts.length > 0
+  const isEmergency = manualDemoAlert || visibleAlerts.length > 0
   const effectiveConnStatus = !isOnline ? 'error' : connStatus
 
   return (
@@ -257,20 +266,31 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
           <strong>{junctionName}</strong>
         </div>
         <div className="header-actions">
-          <span className={`conn-pill conn-${effectiveConnStatus}`}>
-            {!isOnline
-              ? 'OFFLINE / RECONNECTING'
-              : effectiveConnStatus === 'realtime'
-                ? 'LIVE REALTIME'
-                : effectiveConnStatus === 'polling'
-                  ? 'POLLING FALLBACK'
-                  : effectiveConnStatus === 'error'
-                    ? 'SYNC ERROR'
-                    : 'CONNECTING'}
-          </span>
-          <button className="back-button" onClick={() => supabase.auth.signOut()}>
-            Sign Out
+          <button
+            type="button"
+            className={manualDemoAlert ? 'btn-danger' : 'btn-secondary'}
+            onClick={() => setManualDemoAlert((v) => !v)}
+          >
+            {manualDemoAlert ? 'Demo Mode: ON (Alert Active)' : 'Demo Mode: OFF'}
           </button>
+          <span className={`conn-pill conn-${effectiveConnStatus}`}>
+            {manualDemoAlert && !user
+              ? 'DEMO MODE'
+              : !isOnline
+                ? 'OFFLINE / RECONNECTING'
+                : effectiveConnStatus === 'realtime'
+                  ? 'LIVE REALTIME'
+                  : effectiveConnStatus === 'polling'
+                    ? 'POLLING FALLBACK'
+                    : effectiveConnStatus === 'error'
+                      ? 'SYNC ERROR'
+                      : 'CONNECTING'}
+          </span>
+          {user && (
+            <button className="back-button" onClick={() => supabase.auth.signOut()}>
+              Sign Out
+            </button>
+          )}
           <button className="back-button" onClick={() => onSelectDevice(null)}>
             Change Device
           </button>
@@ -298,6 +318,19 @@ export default function IntersectionView({ deviceCode, onSelectDevice, onBack })
 
             {/* REQ-16: Isolate each ambulance's alert card so multiple ambulances never mix */}
             <div className="multi-alert-stack">
+              {manualDemoAlert && visibleAlerts.length === 0 && (
+                <div className="emergency-details">
+                  <p>
+                    <strong>Manual Demo Mode Active</strong>
+                  </p>
+                  <p>
+                    <strong>Approach Direction:</strong> Eastbound (Simulated Demo)
+                  </p>
+                  <p>
+                    <strong>Alert Triggered:</strong> {new Date().toLocaleTimeString()}
+                  </p>
+                </div>
+              )}
               {visibleAlerts.map((a, idx) => (
                 <div key={a.id} className="emergency-details">
                   <p>
