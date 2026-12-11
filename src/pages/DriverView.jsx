@@ -486,6 +486,23 @@ export default function DriverView({ onBack }) {
     loadDriverData()
   }
 
+  const handleClearOngoingTrip = async () => {
+    if (!request?.id) return
+    const { error: rpcErr } = await supabase.rpc('cancel_driver_trip', {
+      p_request_id: request.id
+    })
+    if (rpcErr) {
+      setError(`Could not clear trip: ${rpcErr.message}`)
+      return
+    }
+    setRequest(null)
+    setRouteGeoJson(null)
+    setRouteMeta({ distanceM: null, durationS: null, steps: [] })
+    setActiveAlertIds([])
+    gpsTrailRef.current = []
+    loadDriverData()
+  }
+
   const gpsAgeS = gps ? Math.round((nowMs - gps.updatedAt) / 1000) : null
   const isGpsLowAccuracy = gps?.accuracy != null && gps.accuracy > GPS_ACCURACY_LIMIT_M
 
@@ -678,6 +695,15 @@ export default function DriverView({ onBack }) {
                   Complete Trip
                 </button>
               )}
+
+              <button
+                type="button"
+                className="btn-danger"
+                style={{ marginTop: '0.75rem', marginLeft: '0.5rem' }}
+                onClick={handleClearOngoingTrip}
+              >
+                Clear Ongoing Trip
+              </button>
             </div>
           )}
 

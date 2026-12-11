@@ -1028,6 +1028,37 @@ BEGIN
 END;
 $$;
 
+-- Allow authenticated driver to cancel/clear their own ongoing trip
+CREATE OR REPLACE FUNCTION public.cancel_driver_trip(p_request_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, extensions
+AS $$
+DECLARE
+  v_amb_id uuid;
+BEGIN
+  SELECT id INTO v_amb_id FROM public.ambulances WHERE driver_user_id = auth.uid();
+  IF v_amb_id IS NULL THEN RAISE EXCEPTION 'Unauthorized driver'; END IF;
+
+  UPDATE public.emergency_requests
+  SET status = 'cancelled', dispatch_expires_at = NULL
+  WHERE id = p_request_id
+    AND ambulance_id = v_amb_id
+    AND status NOT IN ('completed', 'cancelled', 'expired');
+
+  UPDATE public.intersection_alerts
+  SET status = 'cleared', cleared_at = now()
+  WHERE request_id = p_request_id AND status = 'active';
+
+  UPDATE public.ambulances SET status = 'online' WHERE id = v_amb_id;
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.cancel_driver_trip(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.cancel_driver_trip(uuid) TO authenticated;
+
 -- 12. Grants
 REVOKE ALL ON FUNCTION public.project_point_onto_route(double precision, double precision, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.list_available_ambulances(double precision, double precision, text) FROM PUBLIC;
