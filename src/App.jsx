@@ -23,6 +23,11 @@ function parseRoute(pathname) {
 
 function App() {
   const [route, setRoute] = useState(() => parseRoute(window.location.pathname))
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('corridorx_dark') === 'true')
+
+  useEffect(() => {
+    localStorage.setItem('corridorx_dark', String(darkMode))
+  }, [darkMode])
 
   useEffect(() => {
     const handlePopState = () => {
@@ -61,7 +66,7 @@ function App() {
   ]
 
   return (
-    <div className="app">
+    <div className={`app ${darkMode ? 'dark-theme' : ''}`}>
       <header className="header">
         <div className="header-brand" onClick={() => navigate('/')}>
           <img src="/corridorx-logo.png" alt="CorridorX Logo" className="header-logo" />
@@ -70,6 +75,13 @@ function App() {
             <span>Emergency Mobility Network</span>
           </div>
         </div>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => setDarkMode((d) => !d)}
+        >
+          {darkMode ? '☀️ Normal Mode' : '🌙 Dark Mode'}
+        </button>
       </header>
 
       <main className="welcome">

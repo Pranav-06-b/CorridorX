@@ -759,6 +759,97 @@
   color: #ffffff;
 }
 
+/* Dark Mode Theme */
+.app.dark-theme {
+  background-color: #0b1120;
+  color: #e2e8f0;
+}
+
+.app.dark-theme .header {
+  background-color: #0f172a;
+  border-bottom-color: #1e293b;
+}
+
+.app.dark-theme .header h2,
+.app.dark-theme .home-hero h1,
+.app.dark-theme .role-view h1,
+.app.dark-theme .auto-demo-view h1,
+.app.dark-theme .role-button h3 {
+  color: #f8fafc;
+}
+
+.app.dark-theme .header span,
+.app.dark-theme .home-subtitle,
+.app.dark-theme .subtitle,
+.app.dark-theme .hint-text,
+.app.dark-theme .role-button p,
+.app.dark-theme .summary-label {
+  color: #94a3b8;
+}
+
+.app.dark-theme .home-hero,
+.app.dark-theme .card-form,
+.app.dark-theme .status-card,
+.app.dark-theme .lifecycle-bar,
+.app.dark-theme .role-button,
+.app.dark-theme .amb-option,
+.app.dark-theme .route-int-item,
+.app.dark-theme .summary-grid > div {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+.app.dark-theme .gps-box,
+.app.dark-theme .policy-bar,
+.app.dark-theme .lifecycle-step {
+  background-color: #0f172a;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+.app.dark-theme .lifecycle-step.done {
+  background-color: #052e16;
+  border-color: #166534;
+  color: #86efac;
+}
+
+.app.dark-theme .lifecycle-step.current {
+  background-color: #172554;
+  border-color: #2563eb;
+  color: #93c5fd;
+}
+
+.app.dark-theme .card-form input,
+.app.dark-theme .card-form select {
+  background-color: #0f172a;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+.app.dark-theme .btn-secondary,
+.app.dark-theme .choice-btn {
+  background-color: #1e293b;
+  border-color: #475569;
+  color: #e2e8f0;
+}
+
+.app.dark-theme .choice-btn.active {
+  background-color: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.app.dark-theme .auto-demo-screen-red {
+  background: #7f1d1d;
+  color: #ffffff;
+}
+
+.app.dark-theme .auto-demo-screen-red .status-card,
+.app.dark-theme .auto-demo-screen-red .lifecycle-bar {
+  color: #f8fafc;
+}
+
 .demo-int-normal {
   background: #0f172a;
   color: #f8fafc;
